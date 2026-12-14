@@ -34,7 +34,7 @@ from PIL import Image
 from . import hdr_sdr
 from .detect import (BODY_ZONE_CONF, MAIN_CONF, MAIN_SUBJECT_FRAC, YUNET_PATH,
                      _overlap, detect_faces_yunet)
-from .mosaic import mosaic_face
+from .mosaic import mosaic_face, restore_telop
 
 # 処理の版（並列化版）。jobs.engine_ver に記録し、見込みの統計は同じ版の実測だけ使う
 ENGINE_VER = "2026-10-29"
@@ -63,12 +63,20 @@ CENTER_AMBIG = 1.5
 HOLD_TAIL_FRAMES = 5
 # 検出が 1 コマしか無い blur トラックは描かない。木・地面などの単発の誤検出に保持枠が付いて「顔の無い所にモザイク」になるため
 BLUR_MIN_SEEN = 2
+# カット（場面の切り替わり）: 32×32 に縮めたコマの前コマとの平均差がこの値以上で、直前のコマ間の差の CUT_RATIO 倍以上
+# （編集済み動画 44 秒・35 カットの実測: カット 40.8〜93.1／それ以外は最大 18.7）
+CUT_DIFF = 28.0
+CUT_RATIO = 2.0
+# blur の枠を最初に検出したコマより前へ伸ばすコマ数（検出が遅れた顔の出始めを隠す。カットはまたがない）
+LEAD_FRAMES = 2
 BITRATE_SCALE = 0.8
 BITRATE_CAP = 80_000_000
 # video_retouch.py の既定（--faces background --face-keep-ratio 0.5 --face-min-frac 0.03 --detect-every 1）
 FACE_KEEP_RATIO = 0.5
 FACE_MIN_FRAC = 0.03
 EXPORT_DETECT_EVERY = 1
+# テロップ保護（TELOP_PROTECT=0 で止める）
+TELOP_PROTECT = os.environ.get("TELOP_PROTECT", "1") != "0"
 
 # ---- dancer_pick.py の値
 FEAT_W = 0
@@ -277,12 +285,16 @@ def track_faces(path, info, vf, args):
     upscale = getattr(args, "detect_upscale", 2)
     mark = 0
     i = 0
+    cuts = []  # カット直後のコマ番号（昇順）
+    prev_sig, prev_diff = None, 0.0
 
-    def associate(fi, dets, warn):
+    def associate(fi, cut, dets, warn):
         # 対応付け（IoU・EMA・HOLD_FRAMES）はコマの順に親で直列に行う
         nonlocal active, next_id
         if warn and fi == 0:
             print(warn, file=sys.stderr)
+        if cut:  # カットの前の顔は引き継がない（前の位置に引っぱられる・前の場面の枠が残るのを防ぐ）
+            active = []
         dets.sort(key=lambda f: -float(f.get("conf", 0.0)))
         used = set()
         pairs, rest = [], []
@@ -325,23 +337,29 @@ def track_faces(path, info, vf, args):
             buf = proc.stdout.read(fsize)
             if len(buf) < fsize:
                 break
-            if i % step == 0:
+            frame = np.frombuffer(buf, dtype=np.uint8).reshape(dh, dw, 3)
+            sig = cv2.resize(frame, (32, 32), interpolation=cv2.INTER_AREA).astype(np.int16)
+            diff = 0.0 if prev_sig is None else float(np.abs(sig - prev_sig).mean())
+            cut = diff >= CUT_DIFF and diff >= CUT_RATIO * prev_diff
+            prev_sig, prev_diff = sig, diff
+            if cut:
+                cuts.append(i)
+            if i % step == 0 or cut:  # カット直後のコマは間引きに関係なく必ず検出する
                 if pool is None:
-                    frame = np.frombuffer(buf, dtype=np.uint8).reshape(dh, dw, 3)
-                    associate(i, *detect_faces_yunet(frame, YUNET_PATH, args.face_score, upscale=upscale))
+                    associate(i, cut, *detect_faces_yunet(frame, YUNET_PATH, args.face_score, upscale=upscale))
                 else:
                     while len(pending) >= 2 * n_workers:
-                        fi, res = pending.popleft()
-                        associate(fi, *res.get())
-                    pending.append((i, pool.apply_async(
+                        fi, fcut, res = pending.popleft()
+                        associate(fi, fcut, *res.get())
+                    pending.append((i, cut, pool.apply_async(
                         _track_detect, (buf, dw, dh, args.face_score, upscale))))
             i += 1
             if total and i * 10 // max(total, 1) > mark:
                 mark = i * 10 // max(total, 1)
                 print(f"  追跡 {mark * 10}%  ({i}/{total}f・トラック {len(tracks)})", flush=True)
         while pending:
-            fi, res = pending.popleft()
-            associate(fi, *res.get())
+            fi, fcut, res = pending.popleft()
+            associate(fi, fcut, *res.get())
     finally:
         if pool is not None:
             pool.terminate()
@@ -363,6 +381,7 @@ def track_faces(path, info, vf, args):
         t["med_box"] = {k: statistics.median([b[k] for b in t["boxes"].values()])
                         for k in "xywh"}
         t["seen"] = len(t["boxes"])
+    args.cuts = cuts
     return tracks, dw, dh, i
 
 
@@ -370,6 +389,7 @@ def save_tracks(p, tracks, dw, dh, seen_frames, args):
     data = {
         "detect_size": [dw, dh], "seen_frames": seen_frames,
         "face_score": args.face_score, "detect_every": int(args.detect_every),
+        "cuts": list(getattr(args, "cuts", [])),
         "tracks": [{"id": t["id"], "first_frame": t["first_frame"],
                     "last_frame": t["last_frame"], "confs": t["confs"],
                     "boxes": {str(f): b for f, b in t["boxes"].items()}}
@@ -398,6 +418,12 @@ def load_tracks(p):
         tracks.append(tr)
     dw, dh = data["detect_size"]
     return tracks, dw, dh, data["seen_frames"]
+
+
+def load_cuts(p):
+    """tracks.json のカット直後のコマ番号（カット検出より前に作った tracks.json は空）。"""
+    with open(p, encoding="utf-8") as f:
+        return [int(c) for c in json.load(f).get("cuts") or []]
 
 
 def get_tracks(path, info, vf, tracks_path, fast=False):
@@ -974,11 +1000,13 @@ def apply_overrides(tracks, ov):
     return forced
 
 
-def filled_track_boxes(tracks, n_frames, detect_every):
+def filled_track_boxes(tracks, n_frames, detect_every, cuts=()):
     """blur のトラックごとに、1080p 版（30fps）のフレーム番号 → 枠（解析サイズの座標）を埋めたもの。
 
     隙間の線形補間・途切れた後の保持（HOLD_TAIL_FRAMES）・keep の顔の上に来た補間枠の除外は build_frame_boxes と同じ。
+    最初の検出より LEAD_FRAMES コマ前から枠を出す。補間・保持・前への延長は cuts（カット直後のコマ番号）をまたがない。
     戻り値は [(トラック, {フレーム: 枠})]（トラックの順・フレームの順は build_frame_boxes と同じ）。"""
+    cuts = sorted(cuts)
     keep_at = {}
     for t in tracks:
         if t.get("action") == "keep":
@@ -1001,22 +1029,29 @@ def filled_track_boxes(tracks, n_frames, detect_every):
             if j + 1 < len(keys):
                 g = keys[j + 1]
                 gap = g - f
-                if 1 < gap <= HOLD_FRAMES + detect_every:
+                if 1 < gap <= HOLD_FRAMES + detect_every and bisect.bisect_right(cuts, f) == bisect.bisect_right(cuts, g):
                     b0, b1 = t["boxes"][f], t["boxes"][g]
                     for k in range(1, gap):
                         w = k / float(gap)
                         filled[f + k] = {c: b0[c] + (b1[c] - b0[c]) * w for c in "xywh"}
-        last = keys[-1]
+        first, last = keys[0], keys[-1]
+        ci = bisect.bisect_right(cuts, last)
+        end = cuts[ci] if ci < len(cuts) else n_frames  # この場面の終わり（次のカット直後のコマ）
         for k in range(1, HOLD_TAIL_FRAMES + 1):
-            if last + k < n_frames:
+            if last + k < end:
                 filled[last + k] = t["boxes"][last]
+        ci = bisect.bisect_right(cuts, first)
+        start = cuts[ci - 1] if ci else 0  # この場面の始まり
+        for k in range(1, LEAD_FRAMES + 1):
+            if first - k >= start:
+                filled[first - k] = t["boxes"][first]
         out.append((t, {f: b for f, b in filled.items() if f in t["boxes"] or not on_keep(f, b)}))
     return out
 
 
-def build_frame_boxes(tracks, n_frames, inv_scale, detect_every):
+def build_frame_boxes(tracks, n_frames, inv_scale, detect_every, cuts=()):
     per_frame = {}
-    for _t, filled in filled_track_boxes(tracks, n_frames, detect_every):
+    for _t, filled in filled_track_boxes(tracks, n_frames, detect_every, cuts):
         for f, b in filled.items():
             box = {"x": int(round(b["x"] * inv_scale)), "y": int(round(b["y"] * inv_scale)),
                    "w": max(2, int(round(b["w"] * inv_scale))),
@@ -1095,9 +1130,12 @@ def _render_seg(hq, path, info, vf, boxes, a, b, last, seg_path, encoder, style,
             # 枠は絶対コマ番号 a+j で引く
             fb = hq_boxes_at(boxes, a + j, fps, sx, sy) if hq else boxes.get(a + j)
             if fb:
-                arr = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3).copy()
+                src = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3)
+                arr = src.copy()
                 for box in fb:
                     mosaic_face(arr, box, 0, style)
+                if TELOP_PROTECT:  # モザイクに掛かったテロップ（縁取り・影つきの文字）を元の画素で載せ直す
+                    restore_telop(arr, src, fb)
                 enc.stdin.write(arr.tobytes())
                 blurred += 1
             else:
@@ -1187,7 +1225,7 @@ def export(path, work_dir, tracks_path, keep, blur, style, out_path):
     classify_tracks_global(tracks, min(dw, dh), "background", FACE_KEEP_RATIO, FACE_MIN_FRAC)
     apply_overrides(tracks, {"keep": sorted(keep), "blur": sorted(blur)})
     inv = info["out_width"] / float(dw)
-    per_frame = build_frame_boxes(tracks, seen, inv, EXPORT_DETECT_EVERY)
+    per_frame = build_frame_boxes(tracks, seen, inv, EXPORT_DETECT_EVERY, load_cuts(tracks_path))
     # 一時ファイルへ書き、成功したときだけ置き換える（選び直しの失敗で前の完成動画を壊さない）
     tmp = os.path.join(os.path.dirname(out_path), "out.tmp.mp4")
     try:
@@ -1256,7 +1294,7 @@ def export_hq(src, v1080, work_dir, tracks_path, keep, blur, style, out_path):
     tracks, dw, dh, seen = load_tracks(tracks_path)
     classify_tracks_global(tracks, min(dw, dh), "background", FACE_KEEP_RATIO, FACE_MIN_FRAC)
     apply_overrides(tracks, {"keep": sorted(keep), "blur": sorted(blur)})
-    filled = filled_track_boxes(tracks, seen, EXPORT_DETECT_EVERY)
+    filled = filled_track_boxes(tracks, seen, EXPORT_DETECT_EVERY, load_cuts(tracks_path))
     # 解析サイズ → 1080p 版（export と同じ倍率）→ 元の解像度（縦横それぞれ・自動回転後の寸法）
     sx = info1080["out_width"] / float(dw) * (info_src["out_width"] / float(info1080["out_width"]))
     sy = info1080["out_height"] / float(dh) * (info_src["out_height"] / float(info1080["out_height"]))
