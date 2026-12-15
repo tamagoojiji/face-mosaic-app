@@ -82,6 +82,12 @@ TELOP_PROTECT = os.environ.get("TELOP_PROTECT", "1") != "0"
 FEAT_W = 0
 SAMPLES = 6
 BLUR_MIN_CONF = 0.40
+# 大きな枠（短辺のこの割合以上）は、確信度の最大が WEAK_LARGE_PEAK に届かなければ顔とみなさない。
+# 壁・料理・場面全体などの誤検出は、最大でも 0.4〜0.7 の大きな枠になる。
+# 2026-12-15 実測（家族動画・パレード・ライブ）: 0.35 以上の大きな顔で最大が低かったのは 横顔・下向きの 0.74・0.79。
+# それより十分低い 0.65 未満だけを外す（0.65〜0.79 の誤認は残る＝見落としを増やさない側に倒す）
+WEAK_LARGE_FRAC = 0.35
+WEAK_LARGE_PEAK = 0.65
 PICK_MIN_CONF = 0.5
 PICK_MIN_FRAC = 0.025
 SHOTS = 12
@@ -702,7 +708,7 @@ def decide(tracks, picked, face_m, cloth_m, short):
         if any(cloth_sim(cloth_m[i], cloth_m[r]) >= COSTUME_CLOTH for r in picked if r in cloth_m):
             costume.add(i)
     keep = spread(spread(picked) | glob) | costume
-    blur = {t["id"] for t in faces} - keep
+    blur = {t["id"] for t in faces if not weak_large(t, short)} - keep
     return keep, blur
 
 
@@ -921,7 +927,7 @@ def review_lists(info, tracks, keep, dw, face_m=None, cloth_m=None, picked=()):
     short = min(dw, dh_of(info, dw))
     cls = [dict(t) for t in tracks]
     classify_tracks_global(cls, short, "background", FACE_KEEP_RATIO, FACE_MIN_FRAC)
-    cand = [t for t in cls if t["id"] not in keep and len(t["boxes"]) >= BLUR_MIN_SEEN
+    cand = [t for t in cls if t["id"] not in keep and len(t["boxes"]) >= BLUR_MIN_SEEN and not weak_large(t, short)
             and (t["med_conf"] >= BLUR_MIN_CONF or t.get("action") == "blur")]
     fps = info["fps"]
     min_h = FACE_MIN_FRAC * short
@@ -948,6 +954,11 @@ def review_lists(info, tracks, keep, dw, face_m=None, cloth_m=None, picked=()):
 
 # ---------------------------------------------------------------- 書き出し（video_retouch.py）
 
+def weak_large(t, short):
+    """大きいのに確信度の最大が低い枠（顔ではない物の誤検出）。ぼかしにも「残す」にも使わない。"""
+    return t["med_h"] >= WEAK_LARGE_FRAC * short and max(t.get("confs") or [t["med_conf"]]) < WEAK_LARGE_PEAK
+
+
 def classify_tracks_global(tracks, short, mode, keep_ratio, min_frac):
     if mode == "all":
         for t in tracks:
@@ -964,6 +975,7 @@ def classify_tracks_global(tracks, short, mode, keep_ratio, min_frac):
     if max_h < big:
         for t in tracks:
             t["action"] = "blur" if (t["med_h"] < big or t["med_conf"] >= MAIN_CONF) else "drop"
+        _drop_weak_large(tracks, short)
         return True
     main = max(cands, key=lambda t: t["med_h"])
     mb = main["med_box"]
@@ -983,7 +995,16 @@ def classify_tracks_global(tracks, short, mode, keep_ratio, min_frac):
         small = t["med_h"] < keep_ratio * max_h or t["med_h"] < min_frac * short
         t["action"] = "blur" if small else "keep"
     main["action"] = main.get("action", "keep")
+    _drop_weak_large(tracks, short)
     return False
+
+
+def _drop_weak_large(tracks, short):
+    # 主役の選び方・他の枠の判定は変えず、誤検出の大きな枠だけ drop にする（keep のままだと他の顔の補間枠を消してしまう）
+    for t in tracks:
+        if weak_large(t, short):
+            t["action"] = "drop"
+            t["reason"] = "weak_large"
 
 
 def apply_overrides(tracks, ov):
