@@ -937,8 +937,9 @@ def review_lists(info, tracks, keep, dw, face_m=None, cloth_m=None, picked=()):
 
     def item(g, small=False):
         rep = max(g, key=lambda t: t["med_h"])  # 切り抜きは大きく写った断片のもの
+        # end は最後に写ったコマの秒（画面に「39.3〜40.4秒」と出ている範囲を出す）
         return {"id": rep["id"], "ids": sorted(t["id"] for t in g), "sec": round(min(t["first_frame"] for t in g) / fps, 1),
-                "small": small, "score": score(g, rep)}
+                "end": round(max(max(boxes_of(t)) for t in g) / fps, 1), "small": small, "score": score(g, rep)}
     groups = [(g, False) for g in join_fragments([t for t in cand if t["med_h"] >= min_h], face_m or {})]
     groups += [(g, True) for g in join_fragments([t for t in cand if t["med_h"] < min_h], face_m or {})]
     return {"blur": sorted((item(g, s) for g, s in groups), key=lambda i: i["sec"]),
