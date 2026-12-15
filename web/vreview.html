@@ -53,7 +53,7 @@ h1{margin-top:var(--s4)}
 <main class="wrap" id="main">
   <ol class="steps"><li class="done">1 送る</li><li class="done">2 選ぶ</li><li class="on">3 確認</li><li>4 保存</li></ol>
   <h1>モザイクの確認</h1>
-  <p class="lead">顔をタップすると、もう一方の列に移ります。</p>
+  <p class="lead">顔をタップすると、もう一方の列に移ります。秒数は動画の中でその顔が出ている時間です。</p>
   <p class="notice warn" id="warn" role="status" hidden></p>
   <fieldset class="seg seg3">
     <legend>確認する顔の数（半分・1割は選んだ人に似ている順）</legend>
@@ -143,11 +143,12 @@ function fill(el, items, kept) {
   }
   el.replaceChildren(...items.map(it => {
     const t = document.createElement('button'); t.type = 'button'; t.className = 't' + (kept ? ' k' : '');
-    t.setAttribute('aria-label', it.sec + '秒の顔・' + (kept ? 'モザイクなし。タップでモザイクをかける' : 'モザイクあり。タップでモザイクを外す'));
+    const span = it.end > it.sec ? it.sec + '〜' + it.end + '秒' : it.sec + '秒';  // 出ている範囲（古い解析結果は開始だけ）
+    t.setAttribute('aria-label', span + 'の顔・' + (kept ? 'モザイクなし。タップでモザイクをかける' : 'モザイクあり。タップでモザイクを外す'));
     const im = document.createElement('img'); im.src = '/api/jobs/' + id + '/thumbs/' + it.id + '.jpg'; im.alt = ''; im.loading = 'lazy'; im.width = 200; im.height = 200;
     const cap = document.createElement('span'); cap.className = 'cap';
     const lb = document.createElement('b'); lb.textContent = kept ? 'なし' : 'モザイク';
-    const s = document.createElement('span'); s.textContent = it.sec + '秒';
+    const s = document.createElement('span'); s.textContent = span;
     cap.append(lb, s); t.append(im, cap);
     t.onclick = () => {
       kept ? KEEP.delete(it.id) : KEEP.add(it.id);

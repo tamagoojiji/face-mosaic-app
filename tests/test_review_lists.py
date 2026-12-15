@@ -136,3 +136,25 @@ def test_score_without_picked_is_size_times_frames():
     lists = v.review_lists(INFO, [track(0, 200, frames=10), track(1, 60, frames=3)], set(), 720, face_m, cloth_m, [])
     sc = {i["id"]: i["score"] for i in lists["blur"]}
     assert sc[0] == round(200 / 720 * 10, 3) and sc[0] > sc[1]
+
+
+def test_item_has_the_seconds_it_is_on_screen():
+    # 30fps: 60〜89 コマ目に写る → 2.0〜3.0 秒。断片をまとめた 1 件は最初の断片の始まり〜最後の断片の終わり
+    lists = v.review_lists(INFO, [frag(0, 60, 30), frag(1, 95, 25), frag(2, 600, 2)], set(), 720, SAME)
+    assert [(i["ids"], i["sec"], i["end"]) for i in lists["blur"]] == [([0, 1], 2.0, 4.0), ([2], 20.0, 20.0)]
+
+
+def test_unchecking_one_track_removes_only_its_boxes():
+    """確認画面で 1 件を外すと、書き出しの枠からその 1 件だけが消え、ほかは変わらない。外さなければ前と同じ。"""
+    def boxes(keep):
+        ts = [dict(t) for t in (frag(0, 0, 10, x=50.0), frag(1, 0, 10, x=300.0), frag(2, 40, 10, x=500.0))]
+        v.classify_tracks_global(ts, 720, "background", v.FACE_KEEP_RATIO, v.FACE_MIN_FRAC)
+        v.apply_overrides(ts, {"keep": sorted(keep), "blur": sorted({0, 1, 2} - keep)})
+        return v.build_frame_boxes(ts, 60, 1.0, 1)
+
+    base, again, off = boxes(set()), boxes(set()), boxes({1})
+    assert base == again
+    xs = lambda pf: {f: sorted(b["x"] for b in bs) for f, bs in pf.items()}  # noqa: E731
+    assert all(300 in v_ for f, v_ in xs(base).items() if f < 10)
+    assert not any(300 in v_ for v_ in xs(off).values())
+    assert xs(off) == {f: [x for x in v_ if x != 300] for f, v_ in xs(base).items() if [x for x in v_ if x != 300]}
