@@ -431,14 +431,14 @@ footer{margin-top:28px;font-size:12px;color:var(--sub);border-top:1px solid var(
           </tbody>
         </table>
       </div>
-      <p class="small" style="margin-top:6px">送信と操作の時間は別。説明書 3 章に掲示済み。混雑時は順番待ちの分だけ延びる（画面に件数と目安）。</p>
+      <p class="small" style="margin-top:6px">送信と操作の時間は別。旧説明書の 3 章に載せていた表（今の説明書には無く、送る画面に目安が出る）。混雑時は順番待ちの分だけ延びる（画面に件数と目安）。</p>
       <div class="wall"><b>これ以上は 4K60 デコードが壁</b><br>短縮するなら VPS 増強（12 vCPU で 3 分 9〜10 分）／撮影設定の案内／スマホ側で 1080p 化、のどれか（保留中）。</div>
     </div>
     <ul class="facts card">
-      <li><span class="k">URL</span>https://mosaic.tamago-ai-world.com（/admin・/manual/quick・/manual/guide・/legal/{terms,privacy,tokushoho}）</li>
+      <li><span class="k">URL</span>https://mosaic.tamago-ai-world.com（/admin・/manual/{overview,photo,video}・/legal/{terms,privacy,tokushoho}）</li>
       <li><span class="k">つながっているもの</span>LINE ログイン・Stripe 本番・LINE 通知（①選択の準備 ②できました ③失敗 ④放置 1 時間）</li>
       <li><span class="k">送れる容量の目安（上限 3GB）</span>1GB≒4K60 2.5 分・4K30 5 分・1080p60 8〜11 分・1080p30 13〜17 分</li>
-      <li><span class="k">説明書</span>3 章に時間の目安表＋注記＋比較動画、FAQ「時間がかかりすぎていませんか？」。送る画面にも「約 n 分（順番待ち k 件を含む）」（<code>a650444</code> <code>b63aee4</code>）</li>
+      <li><span class="k">説明書</span>全体（overview）・写真（photo）・動画（video）の 3 本。旧 quick・guide は overview へ転送。時間の目安は送る画面に「約 n 分（順番待ち k 件を含む）」（<code>a650444</code> <code>b63aee4</code>）</li>
       <li><span class="k">問題の報告（10/30〜31 拡張・本番反映）</span>対象の動画・写真を選んだら「運営が確認することへの同意」チェック必須／画面録画 1 本（100MB・mp4/mov/webm）＋画像 3 枚を添付可（90 日・退会で削除）／管理画面 <code>/admin/reports</code> から添付動画・対象の元ファイル・完成品を開ける（報告があったものだけ）／報告は Discord に通知／プライバシーポリシー・規約第8条に明記（改定日 2026-10-30）</li>
       <li><span class="k">管理画面の設定ページ</span>新規登録（残り枠・テスター日数）と完成通知（<code>notify_done</code>）の項目。コミット <code>1039845</code>〜<code>3d562f7</code>（10/30〜31）</li>
       <li><span class="k">運営スクリプト</span><code>scripts/{users,settings,stripe_setup,webhook-reissue,backup-to-gas,restore-from-backup}</code>。本番反映・本番 DB 書き換えはユーザーの <code>!</code> で実行（分類器が止める。ユーザー了承済み）</li>

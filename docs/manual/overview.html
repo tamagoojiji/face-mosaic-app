@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>取扱説明書｜らくらくモザイク</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+:root{--bg:#FBFCFD;--soft:#EAF1FA;--surface:#F1F4F8;--line:#D5DCE6;--fg:#14284A;--sub:#4A5872;--pri:#0E62BC;--on:#FBFCFD;--keep:#11703A;--warn:#B5431A;color-scheme:light}
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);background:var(--bg);font-size:16px;line-height:1.6;word-break:auto-phrase;overflow-wrap:anywhere}
+p,h1,h2,h3,ul,figure{margin:0}
+a{color:var(--pri)}
+.nw{white-space:nowrap}
+.page{max-width:480px;margin:0 auto;padding:0 16px 40px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);max-width:480px;margin:0 auto;padding:0 16px;border-bottom:1px solid var(--line)}
+nav a{display:flex;align-items:center;justify-content:center;min-height:52px;font-weight:600;color:var(--sub);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px}
+nav a[aria-current]{color:var(--fg);font-weight:700;border-color:var(--pri)}
+header{padding:24px 0 0}
+h1{font-size:26px;line-height:1.4}
+.lead{margin-top:8px}
+h2{font-size:22px;line-height:1.4;margin:48px 0 16px}
+h3{font-size:19px;line-height:1.4;display:flex;align-items:center;gap:10px}
+.num{flex:none;width:32px;height:32px;border-radius:50%;background:var(--pri);color:var(--on);font-size:17px;display:inline-flex;align-items:center;justify-content:center}
+.step{margin-top:36px;display:grid;gap:10px}
+h2 + .step{margin-top:0}
+img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cap{font-weight:700;margin-bottom:4px}
+.k{color:var(--keep);font-weight:700}
+.m{color:var(--warn);font-weight:700}
+.sub{color:var(--sub)}
+.check{background:var(--soft);border-radius:10px;padding:14px 16px;font-weight:700}
+.hero{display:grid;gap:20px;margin-top:20px}
+.btns{display:grid;gap:12px;margin-top:24px}
+.btn{display:flex;align-items:center;justify-content:center;min-height:56px;border-radius:12px;font-weight:700;text-decoration:none;border:1.5px solid var(--pri);color:var(--pri);background:var(--bg);padding:8px 16px;text-align:center}
+.btn.pri{background:var(--pri);color:var(--on)}
+.qa{display:grid;gap:20px}
+.qa b{display:block}
+.jump{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:480px;margin:0 auto;padding:0 16px;min-height:48px}
+.top b{font-size:16px}
+.top a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
+.more{display:grid;gap:12px}
+details{border:1px solid var(--line);border-radius:10px;padding:0 16px}
+summary{padding:14px 0;font-weight:700;cursor:pointer}
+details[open]{padding-bottom:16px}
+details>*+*{margin-top:12px}
+summary+*{margin-top:0}
+dl{display:grid;gap:12px;margin:0}
+dt{font-weight:700}
+dd{margin:0}
+.list{display:grid;gap:10px;margin-top:12px;padding-left:1.2em}
+.foot{margin-top:40px;color:var(--sub)}
+</style></head><body>
+<div class="top"><b>取扱説明書</b><a href="/home">アプリのホームへ</a></div>
+<nav aria-label="取扱説明書"><a href="overview.html" aria-current="page">はじめに</a><a href="photo.html">写真</a><a href="video.html">動画</a></nav>
+<main class="page">
+<header><h1>らくらくモザイクの<span class="nw">使い方</span></h1>
+<p class="lead">残したい人をタップすると、ほかの顔にモザイクがかかります。</p>
+</header>
+<div class="hero">
+<h2 style="margin-top:28px;margin-bottom:0">まわりの人の顔を隠す</h2>
+<div><p class="cap">ダンサーだけをタップ</p><img src="img/g-top-dance-tap.png" alt="ダンサーの顔をタップした画面" width="780" height="519"></div>
+<div><p class="cap">できあがり</p><img src="img/g-top-dance.png" alt="ダンサーの顔はそのまま、うしろの7人の顔にモザイクがかかった写真" width="780" height="520"></div>
+<h2 style="margin-top:28px;margin-bottom:0">自分の子どもの顔を隠す</h2>
+<div><p class="cap">子ども以外の全員をタップ</p><img src="img/g-top-family-tap.png" alt="お父さんとお母さんの顔をタップした画面。子どもは押していない" width="780" height="519"></div>
+<div><p class="cap">できあがり</p><img src="img/g-top-family.png" alt="両親の顔はそのまま、子どもの顔にだけモザイクがかかった写真" width="780" height="520"></div>
+</div>
+<h2>はじめてから保存まで</h2>
+<section class="step"><h3><span class="num">1</span>登録する</h3><img src="img/g-login.png" alt="「LINEでログインする」を押す画面" width="780" height="740"><p>スマホの Safari か Chrome で開き、「LINEでログインする」を押します。</p><img src="img/g-instagram.png" alt="Instagram のユーザー名の画面。「あとで入れる」を押す" width="780" height="620"><p>Instagram のユーザー名は、入れなくても使えます。</p><img src="img/g-agree.png" alt="同意のチェックを入れて、下のボタンを押す画面" width="780" height="360"><p>規約を読み、チェックを入れて青いボタンを押します。</p><p class="sub">このあとは、画面の案内に沿って進めてください。</p></section>
+<section class="step"><h3><span class="num">2</span>送る</h3><img src="img/g-home.png" alt="ホーム画面の「動画を送る」「写真を送る」" width="780" height="920"><p>「動画を送る」か「写真を送る」を押して選びます。</p></section>
+<section class="step"><h3><span class="num">3</span>残す人を選ぶ</h3><img src="img/g-photo-tap.png" alt="ダンサーの顔をタップして枠が緑になった画面" width="780" height="1360"><p><span class="k">緑の顔はそのまま</span>残ります。<br><span class="m">押さなかった顔にモザイク</span>がかかります。</p><p>写真は「この内容で書き出す」を押します。</p><p>動画は「決定して確認へ進む」を押し、一覧を確かめてから「1080p で書き出す」を押します。</p></section>
+<section class="step"><h3><span class="num">4</span>確かめる</h3><img src="img/g-photo-check.png" alt="できあがった写真を見る画面" width="780" height="930"><p class="check">自動で見つけられない顔もあります。<br>投稿の前に、仕上がりを自分の目で確かめてください。</p></section>
+<section class="step"><h3><span class="num">5</span>保存する</h3><img src="img/g-photo-save.png" alt="「写真に保存する」のボタン" width="780" height="400"><p>「写真に保存する」を押します。動画では「動画に保存する」です。</p></section>
+<div class="btns"><a class="btn" href="photo.html">写真の手順をくわしく見る</a><a class="btn" href="video.html">動画の手順をくわしく見る</a></div>
+<h2>困ったとき</h2>
+<div class="qa"><p><b>「先に受付の公式 LINE を…」と出た</b>はじめての人に出ることがあります。画面のボタンから友だち追加し、LINE に届く案内に沿って登録します。</p><p><b>隠したい顔が残った</b>完成の画面から選び直せます。元の写真と動画が消えるまでの24時間以内です。アプリが見つけられなかった顔には、モザイクをかけられません。</p><p><b>それでも解決しない</b>「設定」の「問題を報告する」から知らせてください。</p></div>
+<h2>料金・契約・お知らせ</h2>
+<div class="more">
+<details><summary>料金とチケット</summary><dl><div><dt>お試し（12月26日以降に登録した人）</dt><dd>登録から7日間、写真5枚と動画1本まで無料です。LINE アカウントごとに1回だけです。自動で課金されることはなく、終わったあとはプランかチケットを選ぶと使えます。</dd></div><div><dt>スタンダード　月300円（税込）</dt><dd>写真 月50枚・動画 月10本。翌月の1日に戻ります。</dd></div><div><dt>プレミアム　月500円（税込）</dt><dd>月の上限なし。1日の上限は、写真100枚・動画20本・動画の合計30分</dd></div><div><dt>チケット10枚　200円（税込）</dt><dd>写真1枚に1枚、動画1本に3枚使います。買った日から{{ticket_days}}日で使えなくなります。プランの枠があるときは、枠を先に使います。処理できなかったときは枚数を戻します。</dd></div><div><dt>高画質オプション　月＋500円（税込）</dt><dd>月額プランに付けると、動画を元の画質で書き出せます。スマホで見るだけなら、差はほとんど分かりません。4K・60コマの動画1分で、書き出しに約13分かかります。チケットで送った分は対象外です。<a class="jump" href="video.html#hq">付ける前に知っておくこと</a></dd></div></dl><p>動画は1本3分までです。申し込みと購入は、ホームの「プランとチケットを見る」からできます。お支払いのあとの返金はありません。</p></details>
+<details><summary>1月1日の自動の切り替え</summary><p><span class="nw">2026年12月23日</span>から<span class="nw">25日</span>に登録し、カードを登録した人が対象です。<span class="nw">12月31日</span>までは無料です。</p><p><span class="nw">2027年1月1日</span>に、選んだプランかチケットへ自動で移り、登録したカードに請求します。月額プランは毎月1日に自動で更新します。チケットを自動で買うのは1回だけです。</p><p>変更と取りやめは、<span class="nw">12月31日</span>までに「設定」の「<span class="nw">1月1日</span>からの使い方」からできます。取りやめると請求はなく、<span class="nw">12月31日</span>までは無料で使えます。</p></details>
+<details><summary>プランの変更</summary><dl><div><dt>上のプランにする・高画質オプションを付ける</dt><dd>すぐに変わります。差額をその場で請求します。金額は押す前に出ます。</dd></div><div><dt>下のプランにする・高画質オプションを外す</dt><dd>次の更新日に変わります。それまでは今のまま使えます。</dd></div></dl></details>
+<details><summary>解約と退会の違い</summary><dl><div><dt>解約（期間の終わりまで使う）</dt><dd>「設定」の「解約する」から。次の更新日の前日まで使えます。そのあと自動で退会になり、写真と動画も消えます。使えるチケットが残っていれば退会にならず、チケットだけで使えます。更新日の前日までは取り消せます。解約のあと、無料プランには戻れません。</dd></div><div><dt>退会（すぐにやめる）</dt><dd>「設定」のいちばん下の「退会する」から。残りの期間とチケットは無くなり、写真と動画もすぐ消えます。</dd></div></dl><p>どちらも返金はありません。</p></details>
+<details><summary>支払いに失敗したとき</summary><p>新しく送ることと書き出しが止まります。完成したものは保存できます。</p><p>7日以内に「設定」の「支払いを管理する」からカードを直すと、元どおり使えます。7日を過ぎると、次の更新日に自動で退会になり、写真と動画も消えます。使えるチケットが残っていれば、チケットだけで使えます。</p></details>
+<details><summary>保存期限</summary><dl><div><dt>元の写真・動画</dt><dd>完成から24時間</dd></div><div><dt>完成した写真・動画</dt><dd>30日</dd></div><div><dt>動画の顔を選ぶ途中・確認の途中</dt><dd>3時間</dd></div><div><dt>送信の途中で止めた動画</dt><dd>24時間</dd></div></dl><p>期限が来ると自動で消え、元に戻せません。顔を探す処理はこのアプリのサーバーの中だけで行い、外部の AI サービスには送りません。</p></details>
+<details><summary>LINE のお知らせ</summary><p>公式アカウントを友だち追加していると、顔を選べるようになったとき、完成したとき、処理できなかったとき、契約や支払いのことを LINE で知らせます。顔を選ぶ途中や確認の途中のまま1時間たったときも、あと2時間で消えることを知らせます。</p><p>LINE には送る数の月の上限があります。届かないときは、ホームの一覧で確かめられます。オンとオフは「設定」の「LINE 通知」で変えられます。</p></details>
+<details><summary>問題の報告</summary><p>「設定」の「問題を報告する」で、近いものを1つ選び、「運営に報告を送る」を押します。スクリーンショットも付けられます。</p><p>メールは <a href="mailto:contact@tetraris.com">contact@tetraris.com</a> です。</p></details>
+</div>
+<p style="margin-top:16px">くわしい条件: <a href="/legal/terms">利用規約</a>・<a href="/legal/tokushoho">特定商取引法に基づく表記</a></p>
+<div class="btns"><a class="btn pri" href="/home">アプリのホームへ</a></div>
+<p class="foot">画面の人物は架空のイラストです。黄色い指は説明のための印です。<br>らくらくモザイク（アプリの中の名前は「顔モザイク」）　運営：Tetraris</p>
+</main></body></html>

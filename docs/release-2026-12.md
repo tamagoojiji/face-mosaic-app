@@ -20,7 +20,7 @@
 
 ### B. 入れ替える
 
-5. `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する。git に無い画像は `docs/manual/img/` に別に送る: `23-plans.png`・`24-plans-more.png`・`25-settings.png`・`31-withdraw.png`・`33-trial-ended.png`
+5. `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する。git に無い画像は、下の「説明書の画像」の32枚を `docs/manual/img/` に別に送る
 6. `docker compose build`
 7. Stripe の価格を作る: `docker compose run --rm --no-deps face-mosaic-app python scripts/stripe_setup.py --dry-run` → 内容を見て `--dry-run` なしで実行 → もう一度実行して「価格の作成 0 件」。ID を `docs/external-ids.md` に書く
 8. アプリ: `docker compose up -d --no-deps face-mosaic-app` → `/health`
@@ -31,7 +31,7 @@
 
 11. 表が増えた: `sqlite3 -readonly data/app.db ".tables"` に `enrollments`・`checkout_sessions`・`ticket_lots`・`ticket_uses`・`usage_daily`・`line_sent`
 12. 対象の人: `SELECT state, COUNT(*) FROM enrollments GROUP BY state` の合計が、12/23 以降に登録した人数と同じ（前からのテスター11人・運営・契約なしの video_b は入らない）
-13. 画面: `/legal/tokushoho` に「スタンダード」・`/manual/guide` に `{{` が残っていない。前からのテスター1人が `/start` に回されず、写真を1枚送れる
+13. 画面: `/legal/tokushoho` に「スタンダード」・`/manual/overview`・`/manual/photo`・`/manual/video` が 200 で `{{` が残っておらず、画像が全部出る・`/manual/quick` と `/manual/guide` が `/manual/overview` へ移る・`/manual/update-2026-11-05` がこれまでどおり出る。前からのテスター1人が `/start` に回されず、写真を1枚送れる
 14. **本物の Stripe（必須。手元では確かめられていない）**: `LINE set 4 active 1` → `設定 set signup_remaining 1` で1人だけ登録し、次を順に見る（終わると枠は 0 に戻る）
     - スタンダードを選んでカード登録 → 購読が「トライアル中」・終了 2027-01-01 0:00（日本時間）・請求0円
     - 「チケットに変える」→ 購読が消える。「取りやめる」→ カードが外れる
@@ -62,6 +62,17 @@
 
 DB の控えから戻すのは、DB が壊れたときだけ（控えのあとの登録・購入・送信が消える）。
 
+## 説明書の画像（git に無いので別に送る）
+
+置き場所は本番の `docs/manual/img/`。**次の32枚を全部、`docker compose build` の前に送る**（コンテナに写すので、あとから送っても出ない）。元は、この変更を作った作業ツリー `guides-2026-12` の `docs/manual/img/`（ここにしか無い。**作業ツリーを消す前に、master の作業フォルダの `docs/manual/img/` へ写しておく**）。
+送り方（画像のあるリポジトリのルートで）: `scp docs/manual/img/g-*.png root@5.104.86.10:/opt/docker/face-mosaic-app/docs/manual/img/` → 本番で `ls docs/manual/img/g-*.png | wc -l` が 32
+
+`g-agree.png g-child-done.png g-child-tap.png g-home.png g-instagram.png g-login.png g-photo-check.png g-photo-done.png g-photo-export.png g-photo-save.png g-photo-select.png g-photo-send.png g-photo-tap.png g-solo-done.png g-solo-pick.png g-top-dance-tap.png g-top-dance.png g-top-family-tap.png g-top-family.png g-type-block.png g-type-glass.png g-vchild-done.png g-vchild-review.png g-vchild-tap.png g-video-done.png g-video-export.png g-video-go.png g-video-options.png g-video-review.png g-video-select.png g-video-tap.png g-video-wait.png`
+
+- 本番にある前からの画像（`01-login.png`〜`35-settings-canceling-row.png`・`howto.mp4`・`quality-compare*`）は、旧説明書に戻すときのために消さない。撮り直した `23-plans.png` などは送らなくてよい（旧説明書は出さないため）
+- `docs/guides/` は送らない（パンフレットと素材の出典。アプリからは出さない）
+- 旧説明書に戻すとき: `app/main.py` の `manual_page` の転送をやめ、許可する名前に `quick`・`guide` を戻す
+
 ---
 
 以下は2回に分けて反映する場合の手順（参考）。
@@ -77,7 +88,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
    `tar -czf backup/code-before-2026-12.tgz app scripts web worker docs/manual requirements.txt`
    `docker tag "$(docker inspect -f '{{.Image}}' face-mosaic-app)" face-mosaic-app:before-2026-12`
 4. **コミットから送る**（作業ツリーからは送らない）: `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する
-   説明書の画像（git 管理外）は `docs/manual/img/` の `23-plans.png`・`24-plans-more.png`・`33-trial-ended.png` を別に送る
+   説明書の画像（git 管理外）は、上の「説明書の画像」の32枚を `docs/manual/img/` に別に送る
 5. **イメージを作り、アプリを入れ替える前に Stripe の商品を作る**（本番で）
    `docker compose build face-mosaic-app`
    `docker compose run --rm --no-deps face-mosaic-app python scripts/stripe_setup.py --dry-run` → 内容を見てから `--dry-run` なしで実行
@@ -87,7 +98,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
 7. **アプリだけ入れ替える**: `docker compose up -d --no-deps face-mosaic-app`
 8. **確かめる**
    - `docker ps`（名前が `face-mosaic-app`）と `/health`
-   - `/legal/tokushoho` に「スタンダード」が出る・`/manual/guide` に `{{` が残っていない
+   - `/legal/tokushoho` に「スタンダード」が出る・`/manual/overview`・`/manual/photo`・`/manual/video` が 200 で `{{` が残っておらず、画像が全部出る・`/manual/quick` と `/manual/guide` が `/manual/overview` へ移る・`/manual/update-2026-11-05` がこれまでどおり出る
    - `docker logs face-mosaic-app` の「enroll: 先に登録していた n 人」が最大1人
    - `sqlite3 -readonly data/app.db "SELECT state, COUNT(*) FROM enrollments GROUP BY state"` の合計が、12/23 以降に登録した人数と同じ（テスター11人は入らない）
    - **本物の Stripe での確認（必須。手元では確かめられていない）**: 1人が登録 → スタンダード → カード登録 → 画面が「12月31日まで無料で使えます」になる。Stripe の画面で購読が「トライアル中」・終了が 2027-01-01 0:00（日本時間）・請求 0円。続けて「チケットに変える」で購読が消える、「取りやめる」でカードが外れる
@@ -102,7 +113,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
 
 **12/31 までに必ず入れる**（遅くとも 12/29）。worker のコードも変わるので、アプリと worker の両方を入れ替える。
 
-1. 第1段階の手順 1〜4 と同じ（控えの名前は `…-phase2`）。画像は `23-plans`・`24-plans-more`・`31-withdraw`・`33-trial-ended` の4枚
+1. 第1段階の手順 1〜4 と同じ（控えの名前は `…-phase2`）。画像は「説明書の画像」の32枚（第1段階で送っていれば不要）
 2. `docker compose build` → `docker compose up -d --no-deps face-mosaic-app` → `/health` を見てから `docker compose up -d --no-deps face-mosaic-worker`（表と列の追加が同時に走らないように、この順で）。worker は処理中のジョブを終えるまで止まらない（最大60分）
 3. 表と列は起動時に自動で増える（既存の値は変わらない）。確かめる: `sqlite3 -readonly data/app.db ".tables"` に `ticket_lots`・`ticket_uses`・`usage_daily`・`line_sent` がある
 4. 手動の購入と申し込みを開ける: `docker exec face-mosaic-app python scripts/settings.py set billing_start 2026-12-26`（開けたい日。空のままなら閉じている）
