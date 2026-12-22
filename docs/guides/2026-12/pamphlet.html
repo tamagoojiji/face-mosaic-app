@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>らくらくモザイク パンフレット</title>
+<style>
+@page{size:210mm 297mm;margin:0}
+:root{--bg:#FBFCFD;--soft:#EAF1FA;--line:#D5DCE6;--fg:#14284A;--sub:#4A5872;--pri:#0E62BC;--keep:#11703A;--warn:#B5431A}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg)}
+body{font-family:"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);font-size:11.5pt;line-height:1.5;word-break:auto-phrase;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;padding:13mm 13mm 10mm;overflow:hidden;page-break-after:always;display:flex;flex-direction:column;background:var(--bg)}
+.page:last-of-type{page-break-after:auto}
+h1,h2,h3,p,dl,dd{margin:0}
+.nw{white-space:nowrap}
+img{display:block}
+h1{font-size:44pt;line-height:1.1;letter-spacing:.01em;color:var(--pri)}
+.tag{font-size:19pt;font-weight:700;margin-top:3.5mm;line-height:1.4}
+.what{color:var(--sub);margin-top:1mm}
+h2{font-size:20pt;line-height:1.3}
+h2 small{font-size:12pt;font-weight:400;color:var(--sub)}
+.use{margin-top:8mm}
+.use .for{color:var(--sub);font-size:12pt}
+.pair{display:grid;grid-template-columns:68mm 111mm;gap:5mm;margin-top:3mm}
+.pair img{width:100%;border-radius:3mm;aspect-ratio:3/2;object-fit:cover}
+.lab{font-weight:700;font-size:12pt;margin-bottom:1.5mm}
+.lab.big{color:var(--pri)}
+.how{margin-top:3mm;font-size:13pt;font-weight:700;line-height:1.5}
+.how .k{color:var(--keep)}
+.how .m{color:var(--warn)}
+.art{margin-top:auto;color:var(--sub);font-size:9.5pt}
+.vids{display:grid;grid-template-columns:repeat(2,1fr);gap:9mm;margin-top:3mm}
+.vp{display:grid;grid-template-columns:1fr 1fr;gap:3mm}
+.vp img{width:100%;aspect-ratio:3/3.7;object-fit:cover;object-position:top;border-radius:2.5mm}
+.vp .lab{font-size:10.5pt;margin-bottom:1mm}
+.sec{margin-top:7mm}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:5mm;margin-top:3mm}
+.steps img{width:100%;aspect-ratio:78/70;object-fit:cover;border:.3mm solid var(--line);border-radius:2.5mm}
+.steps p{white-space:nowrap;font-weight:700;font-size:12pt;margin-bottom:1.5mm}
+.steps b{display:inline-flex;width:6.5mm;height:6.5mm;border-radius:50%;background:var(--pri);color:var(--bg);align-items:center;justify-content:center;font-size:11pt;margin-right:1.5mm}
+.check{margin-top:3mm;font-size:11pt}
+.price{display:grid;grid-template-columns:1fr 1fr 1.18fr;gap:4mm;margin-top:3mm}
+.price>div{background:var(--soft);border-radius:3mm;padding:4mm}
+.price h3{font-size:12.5pt}
+.yen{font-size:21pt;font-weight:700;line-height:1.25;color:var(--pri);white-space:nowrap}
+.yen small{font-size:11pt;color:var(--fg)}
+.price dl{margin-top:1.5mm;display:grid;grid-template-columns:auto 1fr;gap:.5mm 3mm;font-size:11pt}
+.price dd{text-align:right;font-weight:700;white-space:nowrap}
+.pn{color:var(--sub);font-size:10pt;margin-top:2mm}
+.go{margin-top:auto;display:flex;align-items:center;gap:6mm}
+.go img{width:33mm;height:33mm}
+.go .u{font-size:17pt;font-weight:700;color:var(--pri);text-decoration:none;white-space:nowrap}
+.go .l{font-size:13pt;font-weight:700}
+.go .s{color:var(--sub)}
+</style></head><body>
+
+<div class="page">
+  <h1>らくらくモザイク</h1>
+  <p class="tag"><span class="nw">残したい人をタップ。</span><span class="nw">ほかの顔は自動でモザイク。</span></p>
+  <p class="what">写真と動画の顔を隠すアプリです。</p>
+
+  <section class="use">
+    <h2>まわりの人の顔を隠す</h2>
+    <p class="for">ダンスやお祭りで、うしろの人が写ったとき</p>
+    <div class="pair">
+      <div><p class="lab">残す人をタップ</p><img src="img/p-dance-tap.jpg" alt="手前のダンサーの顔をタップした画面。うしろの7人の顔には枠が付いている">
+        <p class="how"><span class="k">ダンサーをタップ</span><br><span class="m">うしろの人は押さない</span></p></div>
+      <div><p class="lab big">できあがり</p><img src="img/p-dance-done.jpg" alt="ダンサーの顔はそのまま、うしろの7人の顔にモザイクがかかった仕上がり"></div>
+    </div>
+  </section>
+
+  <section class="use">
+    <h2>自分の子どもの顔を隠す</h2>
+    <p class="for">家族の写真を SNS に載せるとき</p>
+    <div class="pair">
+      <div><p class="lab">残す人をタップ</p><img src="img/p-family-tap.jpg" alt="お母さんとお父さんの顔をタップした画面。子どもの顔は押していない">
+        <p class="how"><span class="k">お父さんとお母さんをタップ</span><br><span class="m">子どもは押さない</span></p></div>
+      <div><p class="lab big">できあがり</p><img src="img/p-family-done.jpg" alt="両親の顔はそのまま、子どもの顔にだけモザイクがかかった仕上がり"></div>
+    </div>
+  </section>
+  <p class="art">人物は架空のイラストです。モザイクは、このアプリで実際にかけたものです。</p>
+</div>
+
+<div class="page">
+  <h2>動画の顔も隠せます<small>（人物は架空のイラストです）</small></h2>
+  <div class="vids">
+    <div class="vp"><div><p class="lab">ダンサーをタップ</p><img src="img/p-vdance-tap.jpg" alt="動画の場面でダンサーをタップした画面"></div><div><p class="lab big">できあがり</p><img src="img/p-vdance-done.jpg" alt="客席の8人の顔にモザイクがかかった動画の場面"></div></div>
+    <div class="vp"><div><p class="lab">お母さんをタップ</p><img src="img/p-vfam-tap.jpg" alt="動画の場面でお母さんをタップした画面"></div><div><p class="lab big">できあがり</p><img src="img/p-vfam-done.jpg" alt="子どもの顔にだけモザイクがかかった動画の場面"></div></div>
+  </div>
+
+  <section class="sec">
+    <h2>使い方</h2>
+    <div class="steps">
+      <div><p><b>1</b>送る</p><img src="img/p-step1.png" alt="ホーム画面の「動画を送る」「写真を送る」"></div>
+      <div><p><b>2</b>残す人を選んで書き出す</p><img src="img/p-step2.png" alt="顔を選ぶ画面の「この内容で書き出す」"></div>
+      <div><p><b>3</b>確かめて保存</p><img src="img/p-step3.png" alt="完成画面の「写真に保存する」"></div>
+    </div>
+    <p class="check">自動で見つけられない顔もあります。<b>投稿の前に、仕上がりを自分の目で確かめてください。</b></p>
+  </section>
+
+  <section class="sec">
+    <h2>料金<small>（税込）</small></h2>
+    <div class="price">
+      <div><h3>チケット10枚</h3><p class="yen">200円</p><dl><dt>写真1枚</dt><dd>1枚使う</dd><dt>動画1本</dt><dd>3枚使う</dd><dt>期限</dt><dd>購入から90日</dd></dl></div>
+      <div><h3>スタンダード</h3><p class="yen"><small>月</small>300円</p><dl><dt>写真</dt><dd>月50枚</dd><dt>動画</dt><dd>月10本</dd></dl></div>
+      <div><h3>プレミアム</h3><p class="yen"><small>月</small>500円</p><dl><dt>月の上限</dt><dd>なし</dd><dt>1日の上限</dt><dd>写真100枚<br>動画20本<br>動画の合計30分</dd></dl></div>
+    </div>
+    <p class="pn">動画は1本3分までです。月額プランは毎月自動で更新します。</p>
+  </section>
+
+  <div class="go">
+    <img src="img/qr.svg" alt="アプリを開くQRコード">
+    <div><p class="l">スマホで開いて、LINE でログイン</p><a class="u" href="https://mosaic.tamago-ai-world.com">https://mosaic.tamago-ai-world.com</a><p class="s">アプリのインストールはいりません。</p></div>
+  </div>
+</div>
+</body></html>
