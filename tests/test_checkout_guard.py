@@ -427,6 +427,33 @@ def test_cancel_is_finished_after_long_stop(st, clock, monkeypatch, back):  # no
     assert enroll.sweep_orphan_subs() == 1 and not st.subs and user(c)["stripe_subscription_id"] is None
 
 
+def test_auto_ticket_stops_leftover_subscription_first(st, clock, monkeypatch):  # noqa: F811
+    """チケット → 月額の途中で落ち、起動が 1/1 を過ぎた → 決済の前に契約を消す。消せないうちは決済しない。"""
+    c = signup()
+    register(c, st, "ticket", clock)
+    clock.t = START - 30
+    _crash(monkeypatch, "update_enrollment", lambda: enroll.change(user(c), "standard"))
+    cus = user(c)["stripe_customer_id"]
+    assert len(st.subs) == 1
+    clock.t = START + 60
+    st.fail.add("Subscription_cancel")
+    assert enroll.charge_due() == 0 and st.charged(cus) == 0
+    st.fail.clear()
+    clock.t += enroll.RETRY_SEC + 1
+    assert enroll.charge_due() == 1 and st.charged(cus) == 200 and not st.subs
+    assert user(c)["stripe_subscription_id"] is None and st.cards[cus] == []
+
+
+def test_sweep_restores_price_shown_on_screen(st, clock, monkeypatch):  # noqa: F811
+    c = signup()
+    register(c, st, "standard", clock)
+    _crash(monkeypatch, "update_user", lambda: enroll.change(user(c), "premium"))
+    cus = user(c)["stripe_customer_id"]
+    assert st.due(cus) == 500 and db.enrollment(c.uid)["choice"] == "standard"
+    enroll.sweep_orphan_subs()
+    assert st.due(cus) == 300 and user(c)["plan"] == "standard"
+
+
 def test_sweep_keeps_manual_subscription(opened, clock, monkeypatch):  # noqa: F811
     """チケットへの変更の途中で落ちて契約なしのまま 1/1 を過ぎ、本人が手動で契約した → その契約を消さない。"""
     c = signup()

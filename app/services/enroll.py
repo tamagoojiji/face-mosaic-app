@@ -407,6 +407,7 @@ def _charge_ticket(user, e):
     if not pi:
         if user["status"] != "active":  # 停止・退会した人には請求しない
             return _charge_failed(user, "user_" + user["status"])
+        _stop_unchosen(user, e)  # 選び直しの途中で落ちて月額の契約が残っていたら、先に消す（消せなければ例外＝決済しない）
         cus = billing._d(stripe.Customer.retrieve(user["stripe_customer_id"]))
         pm = billing._id((cus.get("invoice_settings") or {}).get("default_payment_method"))
         if not pm:
@@ -515,6 +516,8 @@ def sweep_orphan_subs(now=None):
             e = db.enrollment(e["user_id"])
             try:
                 gone, kept = _stop_unchosen(u, e)
+                if kept and e["state"] == "ready" and now < e["start_at"]:
+                    _apply_choice(u, e, e["choice"])  # 変更の途中で落ちて価格だけ変わっていたら、画面に出ている選択に戻す
             except stripe.StripeError as err:  # 1人の失敗でほかの人を止めない
                 log.warning("enroll 契約の突き合わせに失敗 user=%s: %s", u["id"], type(err).__name__)
                 failed = True
