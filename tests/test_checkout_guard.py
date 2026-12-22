@@ -273,9 +273,8 @@ def test_auto_ticket_keeps_card_while_subscribing(opened, clock):  # noqa: F811
     clock.t = START + 60
     opened.lost_reply = True
     enroll.charge_due()
-    r, a = _sub(c, opened)
-    assert r.status_code == 200
-    obj = opened.finish_sub(a)
+    billing.checkout_url(user(c), "standard", False, "https://x")  # 入口では断るが、万一開けていても守る
+    obj = opened.finish_sub(list(opened.sessions)[-1])
     clock.t += enroll.RETRY_SEC + 1
     assert enroll.charge_due() == 1 and db.ticket_balance(c.uid) == 10 and opened.charged(cus) == 200
     enroll.retry_forget_cards()
@@ -425,6 +424,21 @@ def test_cancel_is_finished_after_long_stop(st, clock, monkeypatch, back):  # no
     assert len(st.subs) == 1
     clock.t = START + back
     assert enroll.sweep_orphan_subs() == 1 and not st.subs and user(c)["stripe_subscription_id"] is None
+
+
+def test_no_manual_purchase_until_auto_ticket_is_done(opened, clock):  # noqa: F811
+    """1/1 0:00 の直後、自動購入が動く前や結果待ちの間に手動で買えると二重になる。"""
+    c = signup()
+    register(c, opened, "ticket", clock)
+    n, cus = len(opened.sessions), user(c)["stripe_customer_id"]
+    clock.t = START + 5
+    assert _sub(c, opened)[0].status_code == 409 and c.post("/api/billing/tickets").status_code == 409
+    opened.lost_reply = True
+    enroll.charge_due()  # 結果が分からない
+    assert c.post("/api/billing/tickets").status_code == 409 and len(opened.sessions) == n
+    clock.t += enroll.RETRY_SEC + 1
+    assert enroll.charge_due() == 1 and opened.charged(cus) == 200
+    assert c.post("/api/billing/tickets").status_code == 200  # 終わったら買い足せる
 
 
 def test_auto_ticket_stops_leftover_subscription_first(st, clock, monkeypatch):  # noqa: F811
