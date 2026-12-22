@@ -427,6 +427,24 @@ def test_cancel_is_finished_after_long_stop(st, clock, monkeypatch, back):  # no
     assert enroll.sweep_orphan_subs() == 1 and not st.subs and user(c)["stripe_subscription_id"] is None
 
 
+def test_sweep_keeps_manual_subscription(opened, clock, monkeypatch):  # noqa: F811
+    """チケットへの変更の途中で落ちて契約なしのまま 1/1 を過ぎ、本人が手動で契約した → その契約を消さない。"""
+    c = signup()
+    register(c, opened, "standard", clock)
+    _crash(monkeypatch, "update_enrollment", lambda: enroll.change(user(c), "ticket"))
+    clock.t = START + 60
+    r, a = _sub(c, opened)
+    assert r.status_code == 200, r.text
+    assert webhook(DONE, dict(opened.finish_sub(a), created=int(clock.t)), clock.t).status_code == 200
+    sub = user(c)["stripe_subscription_id"]
+    for _ in range(3):
+        clock.t += 700
+        enroll.sweep_orphan_subs()
+    u = user(c)
+    assert list(opened.subs) == [sub] == [u["stripe_subscription_id"]] and u["plan"] == "standard" and u["sub_status"] == "active"
+    assert db.enrollment(c.uid)["state"] == "canceled"
+
+
 def test_double_click_adds_hq_once(person, clock, monkeypatch):  # noqa: F811
     seen = []
     u = person(plan="standard", sub_status="active", stripe_subscription_id="sub_hq", stripe_customer_id="cus_hq")

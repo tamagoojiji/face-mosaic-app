@@ -522,7 +522,9 @@ def sweep_orphan_subs(now=None):
             if gone:
                 n += gone
                 discord.alert(f"選んでいない契約が Stripe に残っていたので消しました（{'請求なし' if left > 0 else '請求が出ていたら返金してください'}）: {discord.who(u)}")
-            if e["state"] == "ready" and e["choice"] != "ticket" and not kept:  # 変更の途中で落ちた・Stripe で消された
+            if e["state"] == "ready" and u["stripe_subscription_id"] and not kept and u["sub_status"] != "trialing":
+                db.update_enrollment(u["id"], state="canceled", canceled_at=now)  # 1/1 のあと本人が手動で契約した → その契約には触らない
+            elif e["state"] == "ready" and e["choice"] != "ticket" and not kept:  # 変更の途中で落ちた・Stripe で消された
                 _mark_canceled(u)
                 discord.alert(f"1/1 から始まるはずの契約が Stripe に無いので、取りやめ扱いにしました（請求なし）: {discord.who(u)}")
                 notify.push_user("enroll", u, text=(
