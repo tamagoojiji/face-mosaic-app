@@ -117,5 +117,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
   .a-main{padding:20px 16px}
   .tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .tile{padding:12px 14px}
+  .form-grid,.cols{grid-template-columns:minmax(0,1fr)}
+  .unit{flex-wrap:wrap}
+  .a-in,.a-sel{max-width:100%}
+  .fld{min-width:0}
+  .dl{grid-template-columns:minmax(0,1fr);gap:0}
+  .dl dd{margin:0 0 10px}
 }
 @media (prefers-reduced-motion:reduce){.sw2 .track,.sw2 .track::after{transition:none}}

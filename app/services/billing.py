@@ -128,6 +128,58 @@ def checkout_url(user, plan, hq, base):
     return s["url"]
 
 
+def ticket_checkout_url(user, base):
+    """チケットの購入（Checkout・1回払い・カードだけ）。付与は Webhook で支払い済みを確かめてから。"""
+    if not _api():
+        return _skip("ticket_checkout", user)
+    t = quota.TICKET
+    meta = {"kind": "ticket", "user_id": str(user["id"]), "tickets": str(t["count"])}
+    params = {"mode": "payment", "allowed_payment_method_types": ["card"], "stripe_version": CHECKOUT_API_VERSION,
+              "line_items": [{"price": price_ids()["ticket"], "quantity": 1}], "client_reference_id": str(user["id"]),
+              "metadata": meta, "payment_intent_data": {"metadata": meta}, "locale": "ja",
+              "custom_text": {"submit": {"message": f"チケット{t['count']}枚（{t['price']}円・税込・1回だけのお支払い）。有効期限は買った日から"
+                                                    f"{t['days']}日です。買ったあとの返金はありません。"}},
+              "success_url": base + "/plans?ticket={CHECKOUT_SESSION_ID}", "cancel_url": base + "/plans"}
+    if user.get("stripe_customer_id"):
+        params["customer"] = user["stripe_customer_id"]
+    s = _d(stripe.checkout.Session.create(**params))
+    db.audit(user["id"], "ticket.checkout_start", f"user:{user['id']}", None)
+    return s["url"]
+
+
+def grant_tickets(user, count, source, pay_ref, payment_intent=None, amount=None):
+    """支払い済みのチケットを台帳に足して知らせる。同じ決済の2回目は何もしない（False）。"""
+    exp = quota.ticket_expiry()
+    if not db.add_ticket_lot(user["id"], count, exp, source, pay_ref, payment_intent, amount):
+        log.info("ticket 重複 %s", pay_ref)
+        return False
+    db.audit(None, "ticket.granted", f"user:{user['id']}",
+             json.dumps({"count": count, "source": source, "amount": amount}))
+    how = "1/1 の自動購入" if source == "auto" else "購入"
+    discord.usage(f"チケット{how}: {discord.who(user)} {count}枚（{amount}円）")
+    if user["status"] != "active":
+        discord.alert(f"退会・停止中の人のチケット購入です（返金するか確かめてください）: {discord.who(user)}")
+    notify.push_user("ticket", db.get_user(user["id"]), text=(
+        f"{f'{amount:,}円のお支払いで、' if amount else ''}チケットを{count}枚追加しました（残り{db.ticket_balance(user['id'])}枚）。"
+        f"今回の分の期限は{_md(exp - 1)}です。"))
+    return True
+
+
+def _on_ticket_paid(s):
+    """チケットの Checkout が終わった。支払い済み（payment_status=paid）のときだけ付与する。"""
+    meta = s.get("metadata") or {}
+    uid, count = str(meta.get("user_id") or ""), str(meta.get("tickets") or "")
+    u = db.get_user(int(uid)) if uid.isdigit() else None
+    if not u or not count.isdigit() or not int(count):
+        log.warning("ticket checkout: 内容が読めません %s", s.get("id"))
+        discord.alert(f"チケットの支払いを利用者に結びつけられませんでした（Stripe で確認が必要）session={s.get('id')}")
+        return
+    if s.get("payment_status") != "paid":
+        log.info("ticket checkout: 未払いのため付与しません %s %s", s.get("id"), s.get("payment_status"))
+        return
+    grant_tickets(u, int(count), "stripe", s["id"], _id(s.get("payment_intent")), s.get("amount_total"))
+
+
 def portal_url(user, base):
     """カード変更・解約（Customer Portal）。"""
     if not _api():
@@ -281,8 +333,14 @@ def _md(ts):
     return f"{t.month}月{t.day}日"
 
 
+def last_day_ts(period_end):
+    """解約したときに使える最後の日（更新日の前日）。表示はこの日付で出す。"""
+    return period_end - 86400
+
+
 def cancel_at_period_end(user):
-    """設定の「解約する」: 次の更新日で終わらせる（それまでは通常どおり・更新日に deleted で自動退会・返金なし）。"""
+    """設定の「解約する」: 次の更新日で終わらせる（それまでは通常どおり・返金なし）。
+    更新日に deleted が来たら、有効なチケットが残っている人はチケットだけの人に戻し、残っていない人は自動退会。"""
     if not _api():
         return _skip("cancel_at_period_end", user)
     stripe.Subscription.modify(user["stripe_subscription_id"], cancel_at_period_end=True)
@@ -290,11 +348,11 @@ def cancel_at_period_end(user):
     until = user.get("current_period_end")
     db.audit(user["id"], "billing.cancel_requested", f"user:{user['id']}", json.dumps({"until": until}))
     discord.usage(f"解約処理中: {discord.who(user)}")
-    day = _md(until) if until else "次の更新日"
+    last = _md(last_day_ts(until)) if until else "次の更新日の前日"
     notify.push_user("cancel_requested", db.get_user(user["id"]),
-                     text=f"解約を受け付けました。{day}までは、いまのプランのまま使えます。{day}に自動で退会となり、"
-                          "保存している動画・写真も消えます。返金はありません。"
-                          "取り消すときは、設定の「解約を取り消す」から。")
+                     text=f"解約を受け付けました。{last}までは、いまのプランのまま使えます。そのあとの請求はありません。"
+                          "翌日に自動で退会となり、保存している動画・写真も消えます（その時点で有効なチケットが残っていれば、"
+                          "退会にはならず、チケットだけで使えます）。返金はありません。取り消すときは、設定の「解約を取り消す」から。")
     return {"until": until}
 
 
@@ -355,7 +413,9 @@ def _on_checkout(s, _withdraw):
             from . import enroll
             enroll.on_session_completed(s, s.get("_event_at"))
         return
-    if s.get("mode") == "payment":
+    if s.get("mode") == "payment":  # 1回払い（同じ Stripe アカウントのほかの商品は kind が無いので触らない）
+        if meta.get("kind") == "ticket":
+            _on_ticket_paid(s)
         return
     uid = str(meta.get("user_id") or s.get("client_reference_id") or "")
     u = db.get_user(int(uid)) if uid.isdigit() else None
@@ -418,6 +478,17 @@ def _on_sub_deleted(sub, withdraw):
     if enroll.on_sub_deleted(u):
         return
     reason = "past_due_expired" if u["past_due_since"] else "sub_ended"
+    left = db.ticket_balance(u["id"])
+    if left > 0:  # チケットだけの人に戻す（無料の枠は付け直さない）
+        now = time.time()
+        db.update_user(u["id"], plan="free", hq=0, launch_price=0, sub_status=None, stripe_subscription_id=None,
+                       stripe_price_plan=None, cancel_at_period_end=0, current_period_end=None, past_due_since=None,
+                       pending_plan=None, pending_hq=None, trial_ends_at=min(u["trial_ends_at"] or now - 1, now - 1))
+        db.audit(None, "billing.subscription_ended_to_ticket", f"user:{u['id']}", json.dumps({"reason": reason, "tickets": left}))
+        discord.usage(f"契約が終わりチケットだけに: {discord.who(u)}（残り{left}枚）")
+        notify.push_user("sub_ended", db.get_user(u["id"]), text=(
+            f"月額プランが終わりました。有効なチケットが{left}枚残っているので、このままチケットで使えます。"))
+        return
     db.audit(None, "billing.subscription_deleted", f"user:{u['id']}", json.dumps({"reason": reason}))
     withdraw(u, reason, cancel=False)
 

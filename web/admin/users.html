@@ -26,7 +26,7 @@
 <script src="/static/admin.js"></script>
 <script>
 const ST = { active: 'ok', stopped: 'bad', withdrawn: '' };
-const CT = { active: ['契約中', 'ok'], canceling: ['解約処理中', 'warn'], past_due: ['お支払い未確認', 'bad'], free: ['無料', ''], 'テスター': ['テスター', 'ok'], 'テスター終了': ['テスター終了', 'warn'] };
+const CT = { trialing: ['無料期間中', 'ok'], 'チケットのみ': ['チケットのみ', 'ok'], active: ['契約中', 'ok'], canceling: ['解約処理中', 'warn'], past_due: ['お支払い未確認', 'bad'], free: ['無料', ''], 'テスター': ['テスター', 'ok'], 'テスター終了': ['テスター終了', 'warn'] };
 const KEYS = ['q', 'plan', 'status'];
 const init = new URLSearchParams(location.search);
 KEYS.forEach(k => { if (init.get(k)) $(k).value = init.get(k); });
@@ -51,14 +51,14 @@ async function load() {
       return;
     }
     fill($('list'), table(
-      [['ID', 'num'], ['表示名'], ['Instagram名'], ['ログイン', 'nw'], ['公式LINE', 'num'], ['プラン', 'nw'], ['契約', 'nw'], ['今月の動画', 'num'], ['今月の写真', 'num'], ['状態', 'nw'], ['登録日', 'nw']],
+      [['ID', 'num'], ['表示名'], ['Instagram名'], ['ログイン', 'nw'], ['公式LINE', 'num'], ['プラン', 'nw'], ['契約', 'nw'], ['今月の動画', 'num'], ['今月の写真', 'num'], ['チケット', 'num'], ['年内無料', 'nw'], ['状態', 'nw'], ['登録日', 'nw']],
       d.users.map(u => {
         const c = CT[u.contract] || [u.contract, u.contract === 'お試し終了' ? 'bad' : u.contract.startsWith('テスター（') ? 'ok' : 'warn'];
         return [String(u.id),
           [h('a', { href: '/admin/users/' + u.id }, u.display_name || 'ゲスト'), u.role === 'admin' ? h('span', { class: 'sub' }, '（運営）') : u.role === 'tester' ? h('span', { class: 'sub' }, '（テスター）') : null],
           u.instagram_username ? '@' + u.instagram_username : h('span', { class: 'sub' }, '—'),
           u.login, u.line_channel_no == null ? h('span', { class: 'sub' }, '—') : String(u.line_channel_no), [u.plan_label + (u.hq ? '＋高画質' : ''), u.launch_price ? [' ', badge('記念価格', 'run')] : null], badge(c[0], c[1]),
-          mmss(u.usage_video_sec), u.usage_images + ' 枚', badge(u.status, ST[u.status]), day(u.created_at)];
+          mmss(u.usage_video_sec), u.usage_images + ' 枚', u.tickets ? u.tickets + ' 枚' : h('span', { class: 'sub' }, '—'), u.enroll || h('span', { class: 'sub' }, '—'), badge(u.status, ST[u.status]), day(u.created_at)];
       }),
       i => ({ class: 'link', onclick: ev => { if (ev.target.tagName !== 'A') location.href = '/admin/users/' + d.users[i].id; } })));
   } catch (e) { showErr($('err'), e); }

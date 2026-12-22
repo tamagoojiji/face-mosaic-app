@@ -33,3 +33,26 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
 - カードを登録した人がまだいないとき: 控えた `code-before-2026-12.tgz` を展開し、`before-2026-12` のイメージで `face-mosaic-app` だけ起動し直す。DB は戻さなくてよい（増えた表は前のコードが無視する）
 - カードを登録した人がいるとき: **前のコードには戻さない**。前のコードは新しいプランを知らず、1/1 に請求された人が使えなくなる。直して出し直す。どうしても戻すなら、先に Stripe でトライアル中の購読を全部キャンセルして請求を止める
 - 新規登録だけ止める: `settings.py set signup_remaining 0`
+
+## 第2段階（1/1 の自動購入・チケット・1日の上限・LINE の上限・管理画面）
+
+**12/31 までに必ず入れる**（遅くとも 12/29）。worker のコードも変わるので、アプリと worker の両方を入れ替える。
+
+1. 第1段階の手順 1〜4 と同じ（控えの名前は `…-phase2`）。画像は `23-plans`・`24-plans-more`・`31-withdraw`・`33-trial-ended` の4枚
+2. `docker compose build` → `docker compose up -d --no-deps face-mosaic-app` → `/health` を見てから `docker compose up -d --no-deps face-mosaic-worker`（表と列の追加が同時に走らないように、この順で）。worker は処理中のジョブを終えるまで止まらない（最大60分）
+3. 表と列は起動時に自動で増える（既存の値は変わらない）。確かめる: `sqlite3 -readonly data/app.db ".tables"` に `ticket_lots`・`ticket_uses`・`usage_daily`・`line_sent` がある
+4. 手動の購入と申し込みを開ける: `docker exec face-mosaic-app python scripts/settings.py set billing_start 2026-12-26`（開けたい日。空のままなら閉じている）
+5. 確かめる
+   - 管理画面の利用者の詳細で、チケットを1枚追加 → 取り消し（記録が残る）
+   - **本物の Stripe での確認（必須）**: 運営がチケットを1回買い、10枚付くこと・Stripe の Webhook が 200 であること。確認後は Stripe で返金し、管理画面で10枚取り消す
+   - `docker logs face-mosaic-app` に「年内無料の定期処理 … 失敗」が無い
+6. **12/28 の昼**: 事前の知らせが届いたか。`SELECT COUNT(*) FROM enrollments WHERE noticed_at IS NOT NULL`
+7. **1/1 の 0:10 と 2:00**
+   - `SELECT state, choice, charge_error, COUNT(*) FROM enrollments GROUP BY 1,2,3`。チケットの人は数分で `started` か `charge_failed`、サブスクの人は Stripe の通知で `started`
+   - Stripe の支払い一覧で、1人1件・金額が選んだものと同じ。サブスクの引き落としは 1:00 ごろ
+   - `charging` のまま残っている人がいたら Stripe でその人の支払いを見る（アプリは5分ごとに確かめ直す）
+
+### 元に戻す
+- 第2段階だけ戻すとき: 第1段階のコードとイメージに戻す（DB はそのまま）。ただし**戻している間はチケットを使えず、1/1 の自動購入も動かない**
+- 1/1 の自動購入だけ止めるとき: `UPDATE enrollments SET state='canceled' WHERE choice='ticket' AND state='ready'`（サブスクの人は Stripe の画面で契約をキャンセルする）
+- 手動の購入だけ閉じるとき: `settings.py set billing_start ""`

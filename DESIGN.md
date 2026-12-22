@@ -60,6 +60,21 @@
 - 起点 2027-01-01 0:00 JST は UTC では 12/31 15:00。Stripe は起点の日付を UTC で数え、31日が無い月は末日に更新するので、日本時間では毎月1日 0:00 のままになる
 - 設定: `signup_free_until`（登録の締切・その日を含む・空=使わない・過ぎたら通常登録。`signup_tester_days` より優先）／`free_period_end`（無料の最終日）／`billing_start`（手動の購入・新規の申し込みの開始日・空=受け付けない）
 
+### チケットの使い方と枠（2026-12-23）
+- 使う順番: お試し・サブスクの枠 → 足りなければチケット（期限の近いものから）。プレミアムの1日の上限を使い切ったあとも同じ。動画の残り秒が足りないときは、その動画は丸ごとチケット3枚
+- 数えるのは動画＝受け取り完了時、写真＝読み込めた時（今までと同じ）。月と日は、数えた時の日本時間。枠の判定・記録・チケットの減算は1つのトランザクション（`quota._charge`）なので、同時に送っても二重に使わない
+- 戻すのは動画だけ: 処理できなかった・選択の放置で削除した。同じ台帳へ戻し、期限は元のまま。写真は今までどおり戻さない（読み込めなかった写真は数えない）
+- 送る前の画面に、使う枚数と「残り → 送ったあと」を出す。動画でチケットを使うときは、送信を始める前にボタンで選んでもらう
+- チケットで送った分は、使い切って0枚になっても書き出しまで進められる。高画質にはならない（`jobs.ticket_count`）
+- 手動の購入: Checkout（`mode=payment`・カードだけ）→ Webhook の `checkout.session.completed` が `payment_status=paid` のときだけ付与。台帳の `pay_ref`（決済の番号）が UNIQUE なので同じ決済で2回付かない。戻り先の画面は「付いたか」をサーバーに聞くだけ
+- 1/1 の自動購入（`enroll.charge_due`・1分ごと）: ready → charging を取れた1回だけ決済 → 付与 → started。断られた・本人認証が要るときは決済を閉じて charge_failed にし、自動ではやり直さない。応答が届かなかったときは5分後に Stripe の決済一覧で結果を確かめてから決める。終わったら保存したカードを外す
+- 事前の知らせ（`enroll.send_notices`）: 12/28 10時（日本時間）から LINE で1回、ホームには 12/28〜12/31 のあいだ出す。12/28 以降に登録した人には LINE を送らない
+- 突き合わせ（`enroll.sweep_orphan_subs`）: 1日1回と 1/1 の2時間前に、選んでいないトライアル中の契約が Stripe に残っていれば消す
+- 解約: 使えるのは次の更新日の前日まで（画面・通知は前日の日付）。更新日に、有効なチケットが残っていれば「チケットだけの人」に戻し、残っていなければ自動退会。決済失敗の猶予切れも同じ
+- 退会: 残りのチケットは無くなる（台帳は残し `revoked` に記録）。登録し直しても戻らない
+- LINE 通知: 選択の準備・完成・失敗・放置の4種は1人あたり月 `line_monthly_cap` 通（既定30）まで。契約・支払い・登録は上限に達していても送る（数には入れる）。超えたらホームに「上限になった」と出す
+- 更新日の注意: Stripe は起点の日付を UTC で数える。日本時間 0:00〜9:00 に契約すると UTC では前日なので、短い月をはさむと更新日が日本時間で1〜3日ずれることがある（例: 3/1 の早朝の契約は次が 3/29）。画面には Stripe の実際の更新日を出している
+
 ### 旧料金（2026-10-26〜12-22・新規の申し込みは終了）
 | プラン | 定価（期限後の申し込み） | リリース記念価格（期限までの申し込み） | 動画の上限（1か月） | 1本の長さ | 画像（月） | 書き出しの画質 |
 |---|---|---|---|---|---|---|
@@ -86,7 +101,7 @@
 | 退会（本人操作） | 設定の一番下 → 理由アンケート → 即時退会。有料の残り期間も終了・返金なし。Stripe の購読も同時に解約 |
 | 決済失敗（カード期限切れ等） | **猶予7日**。失敗した時点で LINE に「お支払いが確認できません」を通知し、**猶予中はアプリを使えない**（ホームに「お支払いの確認ができていません → 支払い方法を更新する」だけを表示。写真・動画の送信と書き出しはできない（完成品の保存は期限まで可）・完成品は消さない）。7日以内に決済できれば元どおり。7日を過ぎたら解約処理中と同じ扱いにして次の更新日に自動退会 |
 | 無料プラン（お試し） | 登録から7日間だけ（お試しは LINE アカウントごとに1回だけ。退会→再登録でも付け直さない（期間中の退会なら残り日数だけ使える））。契約はなく、8日目以降は有料プランへの案内だけ表示。やめるときは退会だけ |
-| 解約後 | **無料プランには戻れない**（無料はお試し専用）。解約処理中が終わる更新日に自動退会 |
+| 解約後 | **無料プランには戻れない**（無料はお試し専用）。更新日に自動退会（有効なチケットが残っている人は、退会せずチケットだけで使える） |
 
 `users.trial_ends_at`: 登録日＋7日（無料プランの利用期限。ホームに「お試し あと n 日」を表示・8日目以降は送信不可）。
 `users.sub_status`: none（無料）|active|canceling（解約処理中・次の更新日まで）|past_due（決済失敗・利用停止・猶予7日）|ended。`users.current_period_end` に次の更新日を持ち、Stripe の Webhook（`customer.subscription.updated/deleted`・`invoice.payment_failed`・`invoice.paid`）で更新する。ホームには「次の更新日」「解約処理中（○月○日まで使えます）」「お支払いの確認ができていません」を状態に応じて表示する。
@@ -280,9 +295,15 @@ settings     key, value   （プラン上限・元動画の削除までの時間
              signup_remaining   新規登録の残り枠（空=制限なし・LINE の新規登録のたびに1減る・0で受付停止＝/?e=closed）
              signup_tester_days 新規登録した人をテスターにする日数（登録日を含む・0=通常の登録）
              signup_free_until / free_period_end / signup_free_rejoin / billing_start   年内無料と受付の開始（2節）
+             line_monthly_cap   LINE 通知の1人あたり月の上限（既定 30）
              notify_done        完成（できました）の LINE 通知 1=送る / 0=送らない（既定 1。OFF でも「選択の準備」は送る）
-enrollments  user_id, state(need_card|ready|canceled|started), choice(standard|premium|ticket), start_at,
+enrollments  user_id, state(need_card|ready|canceled|charging|started|charge_failed), choice(standard|premium|ticket), start_at,
              stripe_session_id, registered_at, canceled_at, created_at, updated_at             ← 年内無料の人の選択とカード登録
+ticket_lots  id, user_id, qty, remaining, revoked, expires_at, source(stripe|auto|admin), pay_ref(UNIQUE), stripe_payment_intent, amount_yen, note, created_at
+             ← チケットの台帳（qty = remaining + 使った枚数 + revoked）
+ticket_uses  id, lot_id, user_id, job_id, count, created_at, refunded_at                ← どの台帳から何枚使ったか
+usage_daily  user_id, day(YYYY-MM-DD・JST), video_seconds_used, video_count, image_count ← 1日の上限
+line_sent    user_id, month, count                                                     ← LINE 通知の数
 audit_log    id, actor_id, action, target, detail, created_at                          ← 通報対応用の記録
 ```
 

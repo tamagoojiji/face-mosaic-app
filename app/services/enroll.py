@@ -2,7 +2,7 @@
 
 流れ: 選ぶ → 最終確認画面 → Stripe Checkout（mode=setup・カードの保存だけ・0円）→ Webhook で反映。
   スタンダード／プレミアム: start_at（1/1 0:00 JST）までの無料期間つきで購読を作る → Stripe が 1/1 に初回を請求し、以後は毎月1日
-  チケット: カードだけ保存する（1/1 の自動購入は第2段階の処理が行う）
+  チケット: カードだけ保存し、start_at を過ぎたら charge_due が200円を1回だけ決済して10枚付ける
 Checkout の subscription モードは使わない: trial_end が「48時間以上先」に限られ（Stripe の API 仕様）、12/30〜31 の登録・変更ができないため。
 購読には支払い方法を直接付けず、顧客の既定のカードを使う（お支払い管理画面で変えたカードがそのまま効く）。
 変更・取りやめは start_at の前だけ。取りやめると購読を消し、保存したカードも外すので、1/1 には何も請求されない。
@@ -71,7 +71,9 @@ def view(user, now=None):
     return {"state": e["state"], "choice": e["choice"], "choice_label": label(e["choice"]) if e["choice"] else None,
             "price": price(e["choice"]) if e["choice"] else None, "start_at": e["start_at"],
             "free_last": e["start_at"] - 1, "registered_at": e["registered_at"], "now": now,
-            "editable": now < e["start_at"] and e["state"] != "started",
+            # 1/1 の請求の事前の知らせをホームに出す期間
+            "notice": e["state"] == "ready" and notice_from(e["start_at"]) <= now < e["start_at"],
+            "editable": now < e["start_at"] and e["state"] in ("need_card", "ready", "canceled"),
             "needs_card": quota.needs_card(user, now)}
 
 
@@ -86,8 +88,8 @@ def _open_enrollment(user, now):
     e = db.enrollment(user["id"])
     if not e:
         raise Closed("年内無料の対象ではありません")
-    if now >= e["start_at"] or e["state"] == "started":
-        raise Closed("変更できる期限が過ぎました。プランの画面から手続きしてください")
+    if now >= e["start_at"] or e["state"] not in ("need_card", "ready", "canceled"):
+        raise Closed("変更できる期限が過ぎました。プランとチケットの画面から手続きしてください")
     return e
 
 
@@ -121,7 +123,7 @@ def checkout_url(user, choice, base):
         expires_at=int(max(now + MIN_SESSION_SEC, min(now + 86000, e["start_at"]))),
         success_url=base + "/start?done=1", cancel_url=base + "/start?back=" + choice))
     db.audit(user["id"], "enroll.consent", f"user:{user['id']}",
-             json.dumps({"choice": choice, "price": price(choice), "start_at": e["start_at"], "session": s["id"]}))
+             json.dumps({"choice": choice, "price": price(choice), "start_at": e["start_at"]}))
     return s["url"]
 
 
@@ -187,7 +189,8 @@ def on_session_completed(s, completed_at):
         if si.get("status") != "succeeded" or not pm:
             log.warning("enroll: カード登録が完了していません user=%s", uid)
             return
-        if user["status"] != "active" or (completed_at or now) >= e["start_at"] or e["state"] == "started":
+        if user["status"] != "active" or (completed_at or now) >= e["start_at"] or \
+                e["state"] not in ("need_card", "ready", "canceled"):
             # 退会後・無料期間が終わってからの登録には自動の請求を付けない
             _forget_cards(user)
             discord.alert(f"カード登録を反映しませんでした（退会済み か 期限後）: {discord.who(user)}")
@@ -233,7 +236,7 @@ def change(user, choice):
 
 
 def _forget_cards(user):
-    """保存したカードを Stripe から外す。失敗しても取りやめは成立している（購読はもう無い）ので、知らせるだけ。"""
+    """保存したカードを Stripe から外す。失敗しても、もう請求する契約は無いので、知らせるだけ。"""
     if not user.get("stripe_customer_id"):
         return
     try:
@@ -242,7 +245,7 @@ def _forget_cards(user):
             stripe.PaymentMethod.detach(pm["id"])
     except stripe.StripeError as err:
         log.warning("enroll カードを外せませんでした user=%s: %s", user["id"], type(err).__name__)
-        discord.alert(f"取りやめた人のカードを外せませんでした（請求は起きません）: {discord.who(user)}")
+        discord.alert(f"保存したカードを外せませんでした（請求は起きません）: {discord.who(user)}")
 
 
 def cancel(user):
@@ -292,3 +295,155 @@ def close(user):
     db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
     if billing._api():
         _forget_cards(user)
+
+
+# ---------------------------------------------------------------- 1/1 のチケット自動購入（1回だけ）
+
+RETRY_SEC = 300  # 結果が分からなかった決済（通信断など）をもう一度見るまで
+AUTO_KIND = "auto_ticket"
+
+
+def charge_due(now=None):
+    """チケットを選んだ人に、start_at を過ぎたら1回だけ決済して10枚付ける。
+
+    二重にしない仕組み: ①state を ready→charging に取れた1回だけ始める ②決済の前に、この人の自動購入の決済が Stripe に
+    もう無いか探す ③idempotency_key は人ごとに固定 ④台帳は決済の番号（pi_…）が UNIQUE
+    結果が分からないとき（通信断・途中で落ちた）は charging のまま残し、次の回に②で見つけた決済の結果で決める。
+    """
+    now = time.time() if now is None else now
+    n = 0
+    for e in db.enrollments_in("ready", "charging"):
+        if e["choice"] != "ticket" or now < e["start_at"]:
+            continue
+        with billing.LOCK:
+            if not db.claim_enrollment(e["user_id"], "state='charging', updated_at=? WHERE choice='ticket' AND start_at<=? AND "
+                                       "(state='ready' OR (state='charging' AND updated_at<=?))", now, now, now - RETRY_SEC):
+                continue
+            try:
+                n += _charge_ticket(db.get_user(e["user_id"]), e)
+            except Exception as err:  # 1人の失敗でほかの人を止めない。charging のまま次の回に確かめる
+                log.warning("enroll 自動購入の結果が不明 user=%s: %s", e["user_id"], type(err).__name__)
+                if now - e["start_at"] > 86400:
+                    discord.alert(f"1/1 のチケット自動購入の結果が1日たっても分かりません（Stripe で確認が必要）: #{e['user_id']}")
+    return n
+
+
+def _find_auto_charge(user):
+    pis = billing._d(stripe.PaymentIntent.list(customer=user["stripe_customer_id"], limit=100))
+    for pi in pis.get("data") or []:
+        if (pi.get("metadata") or {}).get("kind") == AUTO_KIND:
+            return pi
+    return None
+
+
+def _charge_ticket(user, e):
+    if not billing._api():
+        return 0
+    pi = _find_auto_charge(user)  # 前の回に成立していれば、いまの状態に関係なくそれで決める
+    if not pi:
+        if user["status"] != "active":  # 停止・退会した人には請求しない
+            return _charge_failed(user, "user_" + user["status"])
+        cus = billing._d(stripe.Customer.retrieve(user["stripe_customer_id"]))
+        pm = billing._id((cus.get("invoice_settings") or {}).get("default_payment_method"))
+        if not pm:
+            return _charge_failed(user, "no_card")
+        meta = {"kind": AUTO_KIND, "user_id": str(user["id"]), "tickets": str(quota.TICKET["count"])}
+        try:
+            pi = billing._d(stripe.PaymentIntent.create(
+                amount=quota.TICKET["price"], currency="jpy", customer=user["stripe_customer_id"], payment_method=pm,
+                off_session=True, confirm=True,
+                automatic_payment_methods={"enabled": True, "allow_redirects": "never"}, description=f"らくらくモザイク {label('ticket')}", metadata=meta,
+                idempotency_key=f"fm-auto-ticket-{user['id']}-{int(e['start_at'])}"))
+        except stripe.CardError as err:  # 断られた・本人認証が要る → 付与しない
+            log.info("enroll 自動購入 断られました user=%s code=%s", user["id"], err.code)
+            pi = _find_auto_charge(user)
+            if not pi:
+                return _charge_failed(user, err.code or "card_error")
+    if pi["status"] == "succeeded":
+        # 付けてから移行済みにする（逆だと、間で落ちたときに支払い済みなのに付かない。2回目の付与は台帳が防ぐ）
+        billing.grant_tickets(user, int((pi.get("metadata") or {}).get("tickets") or quota.TICKET["count"]), "auto", pi["id"],
+                              pi["id"], pi.get("amount_received") or pi["amount"])
+        db.update_enrollment(user["id"], state="started", charge_ref=pi["id"])
+        _forget_after_charge(user)
+        return 1
+    if pi["status"] == "processing":
+        return 0  # charging のまま、次の回に結果を見る
+    code = (pi.get("last_payment_error") or {}).get("code") or pi["status"]
+    if pi["status"] != "canceled":
+        stripe.PaymentIntent.cancel(pi["id"])  # あとから成立しないように閉じる
+    return _charge_failed(user, code, pi["id"])
+
+
+def _forget_after_charge(user):
+    """自動で使うのは1回だけなので、もうカードを持たない。結果待ちの間に本人が月額を契約していたら、そのカードは残す。"""
+    if not db.get_user(user["id"]).get("stripe_subscription_id"):
+        _forget_cards(user)
+
+
+def _charge_failed(user, code, ref=None):
+    db.update_enrollment(user["id"], state="charge_failed", charge_error=code, charge_ref=ref)
+    _forget_after_charge(user)
+    db.audit(None, "enroll.charge_failed", f"user:{user['id']}", json.dumps({"code": code}))
+    discord.usage(f"1/1 のチケット自動購入ができませんでした: {discord.who(user)}（{code}）")
+    notify.push_user("ticket", user, text=(
+        f"チケット{quota.TICKET['count']}枚（{quota.TICKET['price']}円）のお支払いができなかったため、チケットは付いていません。請求もしていません。"
+        "続けて使うときは、アプリの「プランとチケット」から買ってください。自動でもう一度請求することはありません。"), link="/plans")
+    return 0
+
+
+# ---------------------------------------------------------------- 事前の知らせ（12/28）と、契約の突き合わせ
+
+NOTICE_DAYS = 4  # start_at の何日前から知らせるか（1/1 → 12/28）
+NOTICE_HOUR = 10  # LINE は日本時間のこの時刻から送る
+
+
+def notice_from(start_at):
+    return start_at - NOTICE_DAYS * 86400
+
+
+def send_notices(now=None):
+    """1/1 の請求の内容と取りやめ方を LINE で1回だけ知らせる（通知の月上限の対象外。アプリのホームにも同じ内容を出す）。"""
+    now = time.time() if now is None else now
+    n = 0
+    for e in db.enrollments_in("ready"):
+        if e["noticed_at"] or not notice_from(e["start_at"]) + NOTICE_HOUR * 3600 <= now < e["start_at"]:
+            continue
+        if (e["registered_at"] or 0) >= notice_from(e["start_at"]):  # この期間に登録した人は、登録のときに同じ内容を読んでいる
+            continue
+        if not db.claim_enrollment(e["user_id"], "noticed_at=? WHERE noticed_at IS NULL AND state='ready'", now):
+            continue
+        u, last = db.get_user(e["user_id"]), billing._md(e["start_at"] - 1)
+        notify.push_user("enroll", u, text=(
+            f"お知らせ: {_start_text(e['choice'], e['start_at'])}登録したカードに請求します。\n"
+            f"やめるときは{last}までに、アプリの設定「1月1日からの使い方」から取りやめてください。1円も請求しません。"
+            f"取りやめても{last}までは無料で使えます。"))
+        n += 1
+    return n
+
+
+def sweep_orphan_subs(now=None):
+    """DB に無い「トライアル中の購読」が Stripe に残っていたら消す（作った直後に落ちた等で、選んでいないものが請求されるのを防ぐ）。
+    1日1回と、無料期間が終わる前の2時間に1回。"""
+    now = time.time() if now is None else now
+    todo = [e for e in db.enrollments_in("ready", "canceled") if now < e["start_at"]]
+    if not todo:
+        return 0
+    mark = quota.day_of(now) + ("-last" if min(e["start_at"] for e in todo) - now < 7200 else "")
+    if db.get_setting("enroll_sweep_last") == mark or not billing._api():
+        return 0
+    n = 0
+    for e in todo:
+        with billing.LOCK:
+            u = db.get_user(e["user_id"])
+            if not u or not u.get("stripe_customer_id"):
+                continue
+            subs = billing._d(stripe.Subscription.list(customer=u["stripe_customer_id"], status="trialing", limit=100))
+            live = {s["id"] for s in subs.get("data") or [] if (s.get("metadata") or {}).get("kind") == "enroll"}
+            for sid in live - {u["stripe_subscription_id"]}:
+                _stop_sub(sid)
+                n += 1
+                discord.alert(f"選んでいない契約が Stripe に残っていたので消しました（請求なし）: {discord.who(u)}")
+            if u["stripe_subscription_id"] and u["stripe_subscription_id"] not in live:
+                discord.alert(f"1/1 から始まるはずの契約が Stripe にありません（確認が必要）: {discord.who(u)}")
+    db.set_setting("enroll_sweep_last", mark)
+    return n

@@ -44,13 +44,15 @@ class FakeStripe:
     def __init__(self, mp, clock):
         self.clock = clock
         self.subs, self.cards, self.default, self.sessions, self.setups, self.idem = {}, {}, {}, {}, {}, {}
-        self.fail = set()
+        self.fail, self.pis, self.card_result = set(), {}, None  # card_result: 断るときの Stripe のコード
+        self.lost_reply = False  # 決済は成立したのに、応答だけ届かない
         o = lambda d: stripe.StripeObject.construct_from(d, "k")  # noqa: E731
         for cls, name in ((stripe.Customer, "create"), (stripe.Customer, "modify"), (stripe.checkout.Session, "create"),
                           (stripe.SetupIntent, "retrieve"), (stripe.Subscription, "create"),
                           (stripe.Subscription, "retrieve"), (stripe.Subscription, "modify"),
                           (stripe.Subscription, "cancel"), (stripe.PaymentMethod, "list"),
-                          (stripe.PaymentMethod, "detach")):
+                          (stripe.PaymentMethod, "detach"), (stripe.Customer, "retrieve"), (stripe.Subscription, "list"),
+                          (stripe.PaymentIntent, "create"), (stripe.PaymentIntent, "list"), (stripe.PaymentIntent, "cancel")):
             key = f"{cls.__name__}_{name}"
 
             def call(*a, _k=key, **kw):
@@ -81,7 +83,41 @@ class FakeStripe:
         self.default[cid] = invoice_settings["default_payment_method"]
         return {"id": cid, "object": "customer"}
 
+    def Customer_retrieve(self, cid):
+        return {"id": cid, "object": "customer", "invoice_settings": {"default_payment_method": self.default.get(cid)}}
+
+    def Subscription_list(self, customer, status, limit):
+        return {"object": "list", "data": [s for s in self.subs.values() if s["customer"] == customer and s["status"] == status]}
+
+    def PaymentIntent_list(self, customer, limit):
+        return {"object": "list", "data": [p for p in self.pis.values() if p["customer"] == customer]}
+
+    def PaymentIntent_create(self, **kw):
+        assert kw["off_session"] and kw["confirm"] and kw["payment_method"] in self.cards[kw["customer"]]
+        assert kw["automatic_payment_methods"] == {"enabled": True, "allow_redirects": "never"}
+        pi = {"id": self.id("pi"), "object": "payment_intent", "status": "succeeded", "customer": kw["customer"],
+              "amount": kw["amount"], "amount_received": kw["amount"], "metadata": kw["metadata"]}
+        self.pis[pi["id"]] = pi
+        if self.card_result:
+            pi.update(status="requires_payment_method", amount_received=0, last_payment_error={"code": self.card_result})
+            raise stripe.CardError("declined", None, self.card_result)
+        if self.lost_reply:
+            raise stripe.APIConnectionError("応答が届かない")
+        return pi
+
+    def PaymentIntent_cancel(self, pid):
+        self.pis[pid]["status"] = "canceled"
+        return self.pis[pid]
+
+    def charged(self, cid):
+        return sum(p["amount_received"] for p in self.pis.values() if p["customer"] == cid and p["status"] == "succeeded")
+
     def Session_create(self, **kw):
+        if kw["mode"] == "payment":
+            assert kw["allowed_payment_method_types"] == ["card"] and kw.pop("stripe_version") and "{CHECKOUT_SESSION_ID}" in kw["success_url"]
+            s = {"id": self.id("cs"), "object": "checkout.session", "url": "https://checkout.test/x", **kw}
+            self.sessions[s["id"]] = s
+            return s
         assert kw["mode"] == "setup" and kw["allowed_payment_method_types"] == ["card"]
         assert kw.pop("stripe_version") == "2026-09-30.endive" and "payment_method_types" not in kw
         assert 30 * 60 <= kw["expires_at"] - self.clock.t <= 24 * 3600, "Checkout の期限は30分〜24時間"
@@ -164,6 +200,9 @@ def st(monkeypatch, clock):
     for k in ("signup_free_until", "free_period_end", "signup_free_rejoin"):
         db.set_setting(k, quota.SETTING_DEFAULTS[k])
     db.set_setting("signup_tester_days", "9")  # 本番の値（年内無料が優先されること）
+    with db.connect() as con:  # 前の試験の人を定期処理の対象にしない
+        con.execute("DELETE FROM enrollments")
+        con.execute("DELETE FROM settings WHERE key='enroll_sweep_last'")
     fake = FakeStripe(monkeypatch, clock)
     fake.pushed = []
     monkeypatch.setattr(notify, "push_user", lambda kind, u, *a, **kw: fake.pushed.append((kind, kw.get("text"))))
@@ -519,6 +558,9 @@ def test_enrolled_user_cannot_checkout_again(st, clock):
     register(c, st, "standard", clock)
     db.set_setting("billing_start", "2026-12-01")
     assert c.post("/api/billing/checkout", json={"plan": "premium"}).status_code == 400
+    assert c.post("/api/billing/tickets").status_code == 400
+    c.post("/api/enroll/cancel")
+    assert c.post("/api/billing/checkout", json={"plan": "premium"}).status_code == 400  # 取りやめた人も 1/1 までは /start だけ
     assert c.post("/api/billing/cancel").status_code == 400  # 期末解約（自動退会）ではなく、取りやめを使う
     db.set_setting("billing_start", "")
 

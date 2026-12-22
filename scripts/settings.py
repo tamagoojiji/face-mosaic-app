@@ -33,6 +33,7 @@ KEYS = {
     "free_period_end": "年内無料: 無料の最終日 YYYY-MM-DD（その日を含む。翌日 0:00 から選んだものへ自動で移る。登録済みの人の日付は変わらない）",
     "signup_free_rejoin": "退会した人の登録し直しも年内無料に含める 1=含める / 0=含めない",
     "billing_start": "手動の購入・新規の申し込みを受け付け始める日 YYYY-MM-DD（日本時間 0:00・空=受け付けない）",
+    "line_monthly_cap": "LINE 通知の1人あたり月の上限（契約・支払いなど大事な通知は対象外。超えたら画面だけで知らせる）",
     "notify_done": "完成（できました）の LINE 通知 1=送る / 0=送らない。OFF でも『選択の準備』は送る",
 }
 
@@ -46,6 +47,8 @@ def bad_value(key, v):
             quota.day_start_ts(v)
         except ValueError:
             return "日付は YYYY-MM-DD で入れてください"
+    if key == "line_monthly_cap" and not v.isdigit():
+        return "0 以上の数字で入れてください"
     if key == "signup_free_rejoin" and v not in ("0", "1"):
         return "0 か 1 で入れてください"
     return None

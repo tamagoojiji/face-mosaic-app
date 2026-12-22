@@ -143,7 +143,7 @@ def approve(j):
             json.dump(r["faces"], f)
         db.update_job(j["id"], status="awaiting_pick", nsfw_ok=1, src_path=src, width=r["width"], height=r["height"],
                       expires_at=time.time() + quota.source_hours() * 3600)
-        quota.count_image(j["user_id"])
+        quota.count_image(j["user_id"], j["id"], force=True)  # 止めたのは運営側の確認なので、枠が無くなっていても通す
         notify.push("ready", db.get_job(j["id"]))
     log.info("review: ⭕ 続行 job=%s", j["id"])
     _close(j, f"{OK} 続行しました")

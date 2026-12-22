@@ -65,6 +65,45 @@ CREATE TABLE IF NOT EXISTS usage (
   image_count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, month)
 );
+CREATE TABLE IF NOT EXISTS usage_daily (   -- 1日の上限（プレミアム）用。日付は日本時間
+  user_id INTEGER NOT NULL,
+  day TEXT NOT NULL,               -- YYYY-MM-DD
+  video_seconds_used REAL NOT NULL DEFAULT 0,
+  video_count INTEGER NOT NULL DEFAULT 0,
+  image_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day)
+);
+CREATE TABLE IF NOT EXISTS ticket_lots (   -- チケットの台帳（購入・運営の追加ごとに1行）。qty = remaining + 使った枚数 + revoked
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  remaining INTEGER NOT NULL CHECK (remaining >= 0 AND remaining <= qty),
+  revoked INTEGER NOT NULL DEFAULT 0,      -- 運営の取り消し・退会で無くした枚数
+  expires_at REAL NOT NULL,                -- この時刻から使えない（期限日の翌日 0:00 JST）
+  source TEXT NOT NULL,                    -- stripe（手動の購入）| auto（1/1 の自動購入）| admin
+  pay_ref TEXT UNIQUE,                     -- Stripe の決済の番号（Checkout の cs_… か 1/1 の自動購入の pi_…）。同じ決済で2回付与しない
+  stripe_payment_intent TEXT,
+  amount_yen INTEGER,
+  note TEXT,
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_lots_user ON ticket_lots(user_id, expires_at);
+CREATE TABLE IF NOT EXISTS ticket_uses (   -- どの台帳から何枚使ったか（戻すときは同じ台帳へ）
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  job_id TEXT NOT NULL,
+  count INTEGER NOT NULL CHECK (count > 0),
+  created_at REAL NOT NULL,
+  refunded_at REAL
+);
+CREATE INDEX IF NOT EXISTS ticket_uses_job ON ticket_uses(job_id);
+CREATE TABLE IF NOT EXISTS line_sent (     -- LINE 通知を送った数（1人あたり月の上限用・日本時間の月）
+  user_id INTEGER NOT NULL,
+  month TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, month)
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -110,7 +149,8 @@ CREATE TABLE IF NOT EXISTS line_assignments (
 );
 CREATE TABLE IF NOT EXISTS enrollments (   -- 年内無料の人の「1/1 からの使い方」とカード登録（1人1行）
   user_id INTEGER PRIMARY KEY,
-  state TEXT NOT NULL,             -- need_card（未登録・使えない）| ready（登録済み）| canceled（取りやめ）| started（1/1 に移行済み）
+  state TEXT NOT NULL,             -- need_card（未登録・使えない）| ready（登録済み）| canceled（取りやめ）|
+                                   -- charging（1/1 のチケットを決済中）| started（移行済み）| charge_failed（決済できなかった）
   choice TEXT,                     -- standard | premium | ticket
   start_at REAL NOT NULL,          -- 有料が始まる時刻（無料の最終日の翌日 0:00 JST）
   stripe_session_id TEXT,          -- 最後に反映したカード登録（同じものを2回反映しない）
@@ -141,6 +181,9 @@ ADD_COLUMNS = {
     "src_expires_at": "REAL",      # 完成後: 元動画・元画像・解析データを消す時刻（消したら NULL）
     "out_expires_at": "REAL",      # 完成後: 完成品を消す時刻
     "usage_sec": "REAL",           # 動画: 今月の上限に数えた秒（戻したら 0）
+    "usage_month": "TEXT",         # 数えた月・日（戻すときに同じ所へ戻す）
+    "usage_day": "TEXT",
+    "ticket_count": "INTEGER",     # チケットで送ったときの枚数（NULL/0=プランの枠）。戻した後も残す（戻したかは ticket_uses）
     "idle_notified": "INTEGER",    # 放置の再通知（④）を送った
     "queued_at": "REAL",           # 動画: 受け取り完了（解析の順番待ちに入った）
     "prep_started_at": "REAL",     # 動画: 解析を始めた
@@ -155,6 +198,12 @@ ADD_COLUMNS = {
     "nsfw_msg": "TEXT",            # Discord の通知（チャンネルID/メッセージID）
     "nsfw_ok": "INTEGER",          # 運営が ⭕（アダルトではない）を押した → 判定を飛ばして続ける
     "review_rank": "TEXT",         # 動画: 確認画面で選んだ表示量 A=すべて B=半分 C=1割
+}
+# 起動時に足す列（enrollments・第2段階）
+ADD_ENROLL_COLUMNS = {
+    "noticed_at": "REAL",          # 1/1 の請求の事前の知らせ（12/28）を送った
+    "charge_ref": "TEXT",          # 1/1 のチケット自動購入の PaymentIntent
+    "charge_error": "TEXT",        # 決済できなかった理由（Stripe のコード）
 }
 # 起動時に足す列（users・③b 課金）
 ADD_USER_COLUMNS = {
@@ -189,6 +238,10 @@ def init():
         for name, typ in ADD_COLUMNS.items():  # 旧 DB の移行
             if name not in cols:
                 con.execute(f"ALTER TABLE jobs ADD COLUMN {name} {typ}")
+        ecols = {r["name"] for r in con.execute("PRAGMA table_info(enrollments)")}
+        for name, typ in ADD_ENROLL_COLUMNS.items():
+            if name not in ecols:
+                con.execute(f"ALTER TABLE enrollments ADD COLUMN {name} {typ}")
         ucols = {r["name"] for r in con.execute("PRAGMA table_info(users)")}
         if "hq" not in ucols:
             con.execute("ALTER TABLE users ADD COLUMN hq INTEGER NOT NULL DEFAULT 0")
@@ -450,6 +503,18 @@ def update_enrollment(user_id, **cols):
                     [*cols.values(), user_id])
 
 
+def enrollments_in(*states):
+    with connect() as con:
+        return [dict(r) for r in con.execute(
+            f"SELECT * FROM enrollments WHERE state IN ({','.join('?' * len(states))}) ORDER BY user_id", states)]
+
+
+def claim_enrollment(user_id, col_sql, *args):
+    """条件つきの更新。取れたら True（同じ処理を2回しないため）。col_sql は呼び出し側の固定の文だけ。"""
+    with connect() as con:
+        return con.execute(f"UPDATE enrollments SET {col_sql} AND user_id=?", (*args, user_id)).rowcount == 1
+
+
 def users_without_enrollment(t0, t1):
     """t0〜t1 に LINE で登録した利用中の人で、まだ登録の行が無い人（運営を除く）。"""
     with connect() as con:
@@ -460,19 +525,159 @@ def users_without_enrollment(t0, t1):
 
 # ---------------------------------------------------------------- 月次カウンタ
 
-def get_usage(user_id, month):
-    with connect() as con:
-        r = con.execute("SELECT * FROM usage WHERE user_id=? AND month=?", (user_id, month)).fetchone()
+def usage_in(con, user_id, month):
+    r = con.execute("SELECT * FROM usage WHERE user_id=? AND month=?", (user_id, month)).fetchone()
     return dict(r) if r else {"user_id": user_id, "month": month, "video_seconds_used": 0, "video_count": 0,
                               "image_count": 0}
 
 
-def add_usage(user_id, month, seconds=0.0, videos=0, images=0):
+def daily_in(con, user_id, day):
+    r = con.execute("SELECT * FROM usage_daily WHERE user_id=? AND day=?", (user_id, day)).fetchone()
+    return dict(r) if r else {"user_id": user_id, "day": day, "video_seconds_used": 0, "video_count": 0,
+                              "image_count": 0}
+
+
+def get_usage(user_id, month):
     with connect() as con:
-        con.execute("INSERT OR IGNORE INTO usage (user_id, month) VALUES (?,?)", (user_id, month))
-        con.execute("UPDATE usage SET video_seconds_used=MAX(0, video_seconds_used+?), video_count=MAX(0, video_count+?), "
-                    "image_count=MAX(0, image_count+?) WHERE user_id=? AND month=?",
-                    (seconds, videos, images, user_id, month))
+        return usage_in(con, user_id, month)
+
+
+def get_daily(user_id, day):
+    with connect() as con:
+        return daily_in(con, user_id, day)
+
+
+def add_usage_in(con, user_id, month, day=None, seconds=0.0, videos=0, images=0):
+    for table, col, key in (("usage", "month", month), ("usage_daily", "day", day)):
+        if not key:
+            continue
+        con.execute(f"INSERT OR IGNORE INTO {table} (user_id, {col}) VALUES (?,?)", (user_id, key))
+        con.execute(f"UPDATE {table} SET video_seconds_used=MAX(0, video_seconds_used+?), "
+                    f"video_count=MAX(0, video_count+?), image_count=MAX(0, image_count+?) WHERE user_id=? AND {col}=?",
+                    (seconds, videos, images, user_id, key))
+
+
+def add_usage(user_id, month, seconds=0.0, videos=0, images=0, day=None):
+    with connect() as con:
+        add_usage_in(con, user_id, month, day, seconds, videos, images)
+
+
+# ---------------------------------------------------------------- チケット（購入ごとの台帳）
+
+def ticket_balance_in(con, user_id, now):
+    return con.execute("SELECT COALESCE(SUM(remaining), 0) FROM ticket_lots WHERE user_id=? AND remaining>0 "
+                       "AND expires_at>?", (user_id, now)).fetchone()[0]
+
+
+def ticket_balance(user_id, now=None):
+    """いま使える枚数（期限切れは数えない）。"""
+    if user_id is None:
+        return 0
+    with connect() as con:
+        return ticket_balance_in(con, user_id, now or time.time())
+
+
+def ticket_balances(now=None):
+    """利用者ごとのいま使える枚数（管理画面の一覧用）。"""
+    with connect() as con:
+        return {r[0]: r[1] for r in con.execute(
+            "SELECT user_id, SUM(remaining) FROM ticket_lots WHERE remaining>0 AND expires_at>? GROUP BY user_id",
+            (now or time.time(),))}
+
+
+def ticket_lots(user_id, usable_at=None):
+    """台帳の行（期限の近い順）。usable_at を渡すと、その時刻に使えるものだけ。"""
+    q, args = "SELECT * FROM ticket_lots WHERE user_id=?", [user_id]
+    if usable_at is not None:
+        q += " AND remaining>0 AND expires_at>?"
+        args.append(usable_at)
+    with connect() as con:
+        return [dict(r) for r in con.execute(q + " ORDER BY expires_at, id", args)]
+
+
+def add_ticket_lot(user_id, qty, expires_at, source, pay_ref=None, payment_intent=None, amount=None, note=None,
+                   now=None):
+    """台帳に1行足す。同じ決済（pay_ref）の2回目は足さずに None。"""
+    with connect() as con:
+        cur = con.execute("INSERT INTO ticket_lots (user_id, qty, remaining, expires_at, source, pay_ref, "
+                          "stripe_payment_intent, amount_yen, note, created_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
+                          "ON CONFLICT(pay_ref) DO NOTHING",
+                          (user_id, qty, qty, expires_at, source, pay_ref, payment_intent, amount, note,
+                           now or time.time()))
+        return cur.lastrowid if cur.rowcount == 1 else None
+
+
+def ticket_granted(user_id, pay_ref):
+    with connect() as con:
+        return con.execute("SELECT 1 FROM ticket_lots WHERE user_id=? AND pay_ref=?",
+                           (user_id, pay_ref)).fetchone() is not None
+
+
+def use_tickets_in(con, user_id, job_id, need, now):
+    """期限の近いものから need 枚使う。足りなければ False（何も減らさない）。BEGIN IMMEDIATE の中で呼ぶ。"""
+    lots = con.execute("SELECT id, remaining FROM ticket_lots WHERE user_id=? AND remaining>0 AND expires_at>? "
+                       "ORDER BY expires_at, id", (user_id, now)).fetchall()
+    if sum(r["remaining"] for r in lots) < need:
+        return False
+    for r in lots:
+        n = min(need, r["remaining"])
+        con.execute("UPDATE ticket_lots SET remaining=remaining-? WHERE id=?", (n, r["id"]))
+        con.execute("INSERT INTO ticket_uses (lot_id, user_id, job_id, count, created_at) VALUES (?,?,?,?,?)",
+                    (r["id"], user_id, job_id, n, now))
+        need -= n
+        if not need:
+            break
+    return True
+
+
+def refund_tickets_in(con, job_id, now):
+    """その job で使ったチケットを元の台帳へ戻す（期限は元のまま・1回だけ）。戻した枚数を返す。"""
+    n = 0
+    for r in con.execute("SELECT id, lot_id, count FROM ticket_uses WHERE job_id=? AND refunded_at IS NULL", (job_id,)).fetchall():
+        con.execute("UPDATE ticket_lots SET remaining=remaining+? WHERE id=?", (r["count"], r["lot_id"]))
+        con.execute("UPDATE ticket_uses SET refunded_at=? WHERE id=?", (now, r["id"]))
+        n += r["count"]
+    return n
+
+
+def revoke_tickets(user_id, lot_id, count):
+    """運営の取り消し。残りが count に足りなければ False（何も変えない）。"""
+    with connect() as con:
+        cur = con.execute("UPDATE ticket_lots SET remaining=remaining-?, revoked=revoked+? "
+                          "WHERE id=? AND user_id=? AND remaining>=?", (count, count, lot_id, user_id, count))
+        return cur.rowcount == 1
+
+
+def void_tickets(user_id):
+    """退会: 残りを全部無くす（購入の記録は残す）。無くした枚数（期限内の分）を返す。"""
+    with connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        n = ticket_balance_in(con, user_id, time.time())
+        con.execute("UPDATE ticket_lots SET revoked=revoked+remaining, remaining=0 WHERE user_id=? AND remaining>0", (user_id,))
+    return n
+
+
+# ---------------------------------------------------------------- LINE 通知の数（1人あたり月の上限）
+
+def line_count(user_id, month):
+    with connect() as con:
+        r = con.execute("SELECT count FROM line_sent WHERE user_id=? AND month=?", (user_id, month)).fetchone()
+    return r["count"] if r else 0
+
+
+def take_line_slot(user_id, month, cap=None):
+    """送る前に1通ぶん数える。cap に達していれば False（cap=None は上限なしで数えるだけ）。"""
+    with connect() as con:
+        con.execute("INSERT OR IGNORE INTO line_sent (user_id, month) VALUES (?,?)", (user_id, month))
+        cur = con.execute("UPDATE line_sent SET count=count+1 WHERE user_id=? AND month=? AND (? IS NULL OR count<?)",
+                          (user_id, month, cap, cap))
+        return cur.rowcount == 1
+
+
+def release_line_slot(user_id, month):
+    """送れなかった分を戻す。"""
+    with connect() as con:
+        con.execute("UPDATE line_sent SET count=MAX(0, count-1) WHERE user_id=? AND month=?", (user_id, month))
 
 
 # ---------------------------------------------------------------- 運営・課金の記録
