@@ -53,8 +53,42 @@ def test_links_in_app_point_to_new_manual():
         assert "/manual/overview" in s and "/manual/quick" not in s and "/manual/guide" not in s, f
 
 
+def test_notice_page_still_served(monkeypatch, tmp_path):
+    """お知らせ（git 管理外で本番に直接置く）は転送せずそのまま出す。"""
+    (tmp_path / "update-2026-11-05.html").write_text("お知らせ", encoding="utf-8")
+    monkeypatch.setattr(main, "MANUAL", str(tmp_path))
+    assert c.get("/manual/update-2026-11-05").text == "お知らせ"
+
+
+def test_release_list_has_every_image():
+    """git に入らない画像なので、反映手順の一覧と3本が使う画像がずれないようにする。"""
+    used = set()
+    for name in PAGES:
+        used |= set(re.findall(r'src="img/([^"]+)"', c.get("/manual/" + name).text))
+    with open(os.path.join(ROOT, "docs/release-2026-12.md"), encoding="utf-8") as f:
+        listed = set(re.search(r"^`(g-[^`]+)`$", f.read(), re.M).group(1).split())
+    assert used == listed and all(re.fullmatch(r"[0-9a-z-]+\.png", n) for n in used)
+
+
+def text(name):
+    return re.sub(r"<[^>]+>", "", c.get("/manual/" + name).text)
+
+
+def test_contract_and_hq_notes():
+    t = text("overview")
+    for want in ("自動で退会になり、写真と動画も消えます", "2026年12月23日から25日に登録", "取りやめると請求はなく、12月31日までは無料",
+                 "元の写真・動画完成から24時間", "完成した写真・動画30日", "確認の途中3時間", "送信の途中で止めた動画24時間"):
+        assert want in t, want
+    trial = quota.PLANS["free"]
+    assert f"写真{trial['images']}枚と動画{trial['video_count_month']}本まで無料" in t
+    v = text("video")
+    for want in ("スマホで見るだけなら、ほとんど分かりません", "1080p・30コマで撮った動画は、付けても同じ", "HDR の動画は、付けても普通の色",
+                 "約13分", "ほかの人の動画も待つ"):
+        assert want in v, want
+
+
 def test_prices_match_code():
-    t = re.sub(r"<[^>]+>", "", c.get("/manual/overview").text)
+    t = text("overview")
     s, p, k = quota.PLANS["standard"], quota.PLANS["premium"], quota.TICKET
     d = p["daily"]
     for want in (f"スタンダード　月{s['price']}円", f"写真 月{s['images']}枚・動画 月{s['video_count_month']}本",
