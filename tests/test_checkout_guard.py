@@ -428,12 +428,11 @@ def test_cancel_is_finished_after_long_stop(st, clock, monkeypatch, back):  # no
 
 
 def test_auto_ticket_stops_leftover_subscription_first(st, clock, monkeypatch):  # noqa: F811
-    """チケット → 月額の途中で落ち、起動が 1/1 を過ぎた → 決済の前に契約を消す。消せないうちは決済しない。"""
+    """チケットの人に月額の契約が残っていた → 決済の前に契約を消す。消せないうちは決済しない。"""
     c = signup()
     register(c, st, "ticket", clock)
-    clock.t = START - 30
-    _crash(monkeypatch, "update_enrollment", lambda: enroll.change(user(c), "standard"))
     cus = user(c)["stripe_customer_id"]
+    st.Subscription_create(customer=cus, items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)
     assert len(st.subs) == 1
     clock.t = START + 60
     st.fail.add("Subscription_cancel")
@@ -444,14 +443,37 @@ def test_auto_ticket_stops_leftover_subscription_first(st, clock, monkeypatch): 
     assert user(c)["stripe_subscription_id"] is None and st.cards[cus] == []
 
 
-def test_sweep_restores_price_shown_on_screen(st, clock, monkeypatch):  # noqa: F811
+def test_sweep_restores_price_shown_on_screen(st, clock):  # noqa: F811
     c = signup()
     register(c, st, "standard", clock)
-    _crash(monkeypatch, "update_user", lambda: enroll.change(user(c), "premium"))
-    cus = user(c)["stripe_customer_id"]
-    assert st.due(cus) == 500 and db.enrollment(c.uid)["choice"] == "standard"
+    u = user(c)
+    st.subs[u["stripe_subscription_id"]]["items"]["data"][0]["price"] = {"id": "price_pre"}  # 変更の途中で落ちて価格だけ変わった
     enroll.sweep_orphan_subs()
-    assert st.due(cus) == 300 and user(c)["plan"] == "standard"
+    assert st.due(u["stripe_customer_id"]) == 300 and user(c)["plan"] == "standard"
+
+
+@pytest.mark.parametrize("name", ["update_user", "update_enrollment"])
+@pytest.mark.parametrize("frm,to", [("ticket", "standard"), ("standard", "ticket")])
+def test_crash_while_changing_and_long_stop(st, clock, monkeypatch, frm, to, name):  # noqa: F811
+    """選び直しの途中で落ち、Stripe が初回を請求したあと（1/1 2:00）まで止まっていた → それでも請求は1つまで。"""
+    c = signup()
+    register(c, st, frm, clock)
+    clock.t = START - 30
+    _crash(monkeypatch, name, lambda: enroll.change(user(c), to))
+    cus = user(c)["stripe_customer_id"]
+    monthly = st.due(cus)  # Stripe が請求してしまう額
+    clock.t = START + 7200
+    enroll.charge_due()
+    enroll.sweep_orphan_subs()
+    assert monthly == 0 or st.charged(cus) == 0
+
+
+def test_stripe_down_keeps_old_choice(st, clock):  # noqa: F811
+    c = signup()
+    register(c, st, "ticket", clock)
+    st.fail.add("Subscription_create")
+    assert c.post("/api/enroll/change", json={"choice": "standard"}).status_code >= 400
+    assert db.enrollment(c.uid)["choice"] == "ticket" and not st.subs
 
 
 def test_sweep_keeps_manual_subscription(opened, clock, monkeypatch):  # noqa: F811

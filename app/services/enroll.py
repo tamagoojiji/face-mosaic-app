@@ -263,9 +263,14 @@ def change(user, choice):
             return
         if not billing._api():
             raise StripeFailed()
+        # どこで落ちても請求が2つにならない順番: 月額へ変えるときは、先に選択を書いてチケットの自動購入の対象から外す。
+        # チケットへ変えるときは、先に月額の契約を消す（選択を書くのは下）
+        if choice != "ticket":
+            db.update_enrollment(user["id"], choice=choice)
         try:
             _apply_choice(user, e, choice)
         except stripe.StripeError as err:
+            db.update_enrollment(user["id"], choice=e["choice"])
             log.warning("enroll 変更失敗 user=%s: %s", user["id"], type(err).__name__)
             raise StripeFailed() from err
         db.update_enrollment(user["id"], choice=choice, state="ready")
