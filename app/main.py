@@ -1663,8 +1663,6 @@ def _require_open(u):
     e = enroll.view(u)
     if e and e["editable"]:
         raise HTTPException(400, "年内は無料で使えます。1月1日からの使い方は、設定の「1月1日からの使い方」で変えられます")
-    if e and e["choice"] == "ticket" and e["state"] in ("ready", "charging"):  # 1/1 の自動購入がこれから・結果待ち（二重に買わせない）
-        raise HTTPException(409, "登録のときに選んだチケットを自動で購入しています。数分待ってから、画面を読み込み直してください。続けて買う必要はありません")
     if not quota.billing_open():
         raise HTTPException(403, "いまは新しい申し込みと購入を受け付けていません。始まる日はプランの画面でお知らせします")
 

@@ -273,8 +273,11 @@ def test_auto_ticket_keeps_card_while_subscribing(opened, clock):  # noqa: F811
     clock.t = START + 60
     opened.lost_reply = True
     enroll.charge_due()
-    billing.checkout_url(user(c), "standard", False, "https://x")  # 入口では断るが、万一開けていても守る
-    obj = opened.finish_sub(list(opened.sessions)[-1])
+    # 手動の画面は作れない（下の試験）が、万一あっても守る
+    s = opened.Session_create(mode="subscription", customer=cus, metadata={"user_id": str(c.uid), "plan": "standard"},
+                              line_items=[{"price": "price_std"}], allowed_payment_method_types=["card"], stripe_version="x")
+    db.add_checkout(s["id"], c.uid, "sub")
+    obj = opened.finish_sub(s["id"])
     clock.t += enroll.RETRY_SEC + 1
     assert enroll.charge_due() == 1 and db.ticket_balance(c.uid) == 10 and opened.charged(cus) == 200
     enroll.retry_forget_cards()
@@ -439,6 +442,49 @@ def test_no_manual_purchase_until_auto_ticket_is_done(opened, clock):  # noqa: F
     clock.t += enroll.RETRY_SEC + 1
     assert enroll.charge_due() == 1 and opened.charged(cus) == 200
     assert c.post("/api/billing/tickets").status_code == 200  # 終わったら買い足せる
+
+
+@pytest.mark.parametrize("state", ["ready", "charging"])
+@pytest.mark.parametrize("path,body", [("/api/billing/checkout", {"plan": "standard"}), ("/api/billing/checkout", {"plan": "premium", "hq": True}),
+                                       ("/api/billing/tickets", None), ("/api/enroll/checkout", {"choice": "standard"}),
+                                       ("/api/enroll/change", {"choice": "standard"}), ("/api/billing/change", {"plan": "standard"})])
+def test_every_purchase_entry_refuses_during_auto_ticket(opened, clock, path, body, state):  # noqa: F811
+    """1/1 の自動購入がこれから・結果待ちの人は、どの入口からも決済画面も契約も作れない。"""
+    c = signup()
+    register(c, opened, "ticket", clock)
+    clock.t = START + 5
+    db.update_enrollment(c.uid, state=state)
+    n = len(opened.sessions)
+    r = c.post(path, json=body)
+    assert 400 <= r.status_code < 500, r.text
+    assert len(opened.sessions) == n and not opened.subs and db.enrollment(c.uid)["state"] == state
+
+
+@pytest.mark.parametrize("state", ["ready", "charging"])
+def test_purchase_page_rechecks_state_in_lock(opened, clock, state):  # noqa: F811
+    """入口を通り抜けたあとに状態が変わっていても、画面を作る直前（ロックの中）で断る。"""
+    c = signup()
+    register(c, opened, "ticket", clock)
+    clock.t = START + 5
+    db.update_enrollment(c.uid, state=state)
+    n = len(opened.sessions)
+    for fn in (lambda: billing.checkout_url(user(c), "standard", False, "x"), lambda: billing.ticket_checkout_url(user(c), "x")):
+        with pytest.raises(billing.CheckoutPending):
+            fn()
+    assert len(opened.sessions) == n
+
+
+def test_checkout_is_created_only_in_known_places():
+    """決済画面を作る所が増えたら、上の2つの試験に入口を足す。"""
+    n = {}
+    for d, _, fs in os.walk(os.path.join(ROOT, "app")):
+        for f in fs:
+            if f.endswith(".py"):
+                with open(os.path.join(d, f), encoding="utf-8") as fp:
+                    k = fp.read().count("checkout.Session.create(")
+                if k:
+                    n[f] = k
+    assert n == {"billing.py": 2, "enroll.py": 1}
 
 
 def test_auto_ticket_stops_leftover_subscription_first(st, clock, monkeypatch):  # noqa: F811

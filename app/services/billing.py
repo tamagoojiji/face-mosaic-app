@@ -217,10 +217,14 @@ class CheckoutPending(Exception):
 
 
 def _still_active(user):
-    """決済画面を作る直前の確認（LOCK の中で呼ぶ）。押したあとに退会・停止していたら作らない。"""
+    """手動の決済画面（月額・チケット）を作る直前の確認（LOCK の中で呼ぶ）。押したあとに退会・停止していたら作らない。
+    1/1 のチケットの自動購入がこれから（ready）・結果待ち（charging）の人にも作らない（二重に買わせない）。"""
     u = db.get_user(user["id"])
     if u["status"] != "active":
         raise CheckoutPending("いまは手続きできません。画面を読み込み直してください")
+    e = db.enrollment(u["id"])
+    if e and e["choice"] == "ticket" and e["state"] in ("ready", "charging"):
+        raise CheckoutPending("登録のときに選んだチケットを自動で購入しています。数分待ってから、画面を読み込み直してください。続けて買う必要はありません")
     return u
 
 
