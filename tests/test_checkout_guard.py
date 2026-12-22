@@ -16,6 +16,7 @@ from app.services import billing, discord, enroll, quota, retention, review  # n
 from scripts import settings as cli  # noqa: E402
 
 DONE = "checkout.session.completed"
+REAL_STOP = enroll._stop_sub
 
 
 @pytest.fixture
@@ -405,6 +406,25 @@ def test_crash_while_canceling(st, clock, monkeypatch):  # noqa: F811
     assert webhook("customer.subscription.deleted", sub, clock.t).status_code == 200
     u = user(c)
     assert u["status"] == "active" and u["stripe_subscription_id"] is None and db.enrollment(c.uid)["state"] == "canceled"
+
+
+@pytest.mark.parametrize("back", [3300, 86400 * 3])
+def test_cancel_is_finished_after_long_stop(st, clock, monkeypatch, back):  # noqa: F811
+    """取りやめと書いた直後に止まり、1/1 の 0:55 や数日後に起動した → 契約を残さない。"""
+    c = signup()
+    register(c, st, "standard", clock)
+    enroll.sweep_orphan_subs()
+    clock.t = START - 1
+
+    def boom(*a):
+        raise RuntimeError("落ちた")
+    monkeypatch.setattr(enroll, "_stop_sub", boom)
+    with pytest.raises(RuntimeError):
+        enroll.cancel(user(c))
+    monkeypatch.setattr(enroll, "_stop_sub", REAL_STOP)
+    assert len(st.subs) == 1
+    clock.t = START + back
+    assert enroll.sweep_orphan_subs() == 1 and not st.subs and user(c)["stripe_subscription_id"] is None
 
 
 def test_double_click_adds_hq_once(person, clock, monkeypatch):  # noqa: F811

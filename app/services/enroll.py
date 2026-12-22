@@ -490,19 +490,20 @@ def send_notices(now=None):
     return n
 
 
-SWEEP_AFTER = 50 * 60
+SWEEP_AFTER = 31 * 86400
 
 
 def sweep_orphan_subs(now=None):
     """DB に無い年内無料の購読が Stripe に残っていたら消す（作った直後に落ちた等で、選んでいないものが請求されるのを防ぐ）。
-    1日1回と、無料期間が終わる2時間前から50分後までは10分ごと（Stripe が初回の請求を確定するのは、始まってから約1時間後）。"""
+    1日1回と、無料期間が終わる前後2時間は10分ごと（Stripe が初回の請求を確定するのは、始まってから約1時間後）。
+    止まっていたアプリが遅れて起動しても取りやめを終わらせるため、終わってからも1か月は続ける。"""
     now = time.time() if now is None else now
     todo = [e for e in db.enrollments_in("need_card", "ready", "canceled", "charging", "started", "charge_failed")
             if now < e["start_at"] + SWEEP_AFTER]
     if not todo:
         return 0
     left = min(e["start_at"] for e in todo) - now
-    mark = quota.day_of(now) + (f"-{int(left // 600)}" if left < 7200 else "")
+    mark = quota.day_of(now) + (f"-{int(left // 600)}" if abs(left) < 7200 else "")
     if db.get_setting("enroll_sweep_last") == mark or not billing._api():
         return 0
     n, failed = 0, False
@@ -520,7 +521,7 @@ def sweep_orphan_subs(now=None):
                 continue
             if gone:
                 n += gone
-                discord.alert(f"選んでいない契約が Stripe に残っていたので消しました（請求なし）: {discord.who(u)}")
+                discord.alert(f"選んでいない契約が Stripe に残っていたので消しました（{'請求なし' if left > 0 else '請求が出ていたら返金してください'}）: {discord.who(u)}")
             if e["state"] == "ready" and e["choice"] != "ticket" and not kept:  # 変更の途中で落ちた・Stripe で消された
                 _mark_canceled(u)
                 discord.alert(f"1/1 から始まるはずの契約が Stripe に無いので、取りやめ扱いにしました（請求なし）: {discord.who(u)}")
