@@ -241,7 +241,7 @@ def st(monkeypatch, clock):
         con.execute("DELETE FROM billing_events")
 
 
-N = [0]
+N = [0 if __name__.startswith("tests.") else 100000]  # ほかの試験から読まれた分と番号を重ねない（DB は共用）
 
 
 def signup(name="x", line=None, onboard=True):

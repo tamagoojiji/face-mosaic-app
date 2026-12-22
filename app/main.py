@@ -1418,12 +1418,12 @@ def _withdraw_user(u, reason, note, cancel, must_cancel):
         "更新日になったため退会となりました。" if reason in ("sub_ended", "past_due_expired") else "退会が完了しました。")
         + "保存していた動画・写真は削除しました。ご利用ありがとうございました。")
     enroll.close(u)  # 年内無料の人: 1/1 の自動移行をやめてカードを外す
-    gone = db.void_tickets(u["id"])
-    if gone:
-        db.audit(None, "ticket.void_withdraw", f"user:{u['id']}", json.dumps({"count": gone}))
     for j in db.user_jobs(u["id"]):
         shutil.rmtree(job_dir(j["id"]), ignore_errors=True)
     n = db.delete_jobs_of(u["id"])
+    gone = db.void_tickets(u["id"])  # 送信の記録を消したあとに（先だと、処理の失敗で戻った分が残る）
+    if gone:
+        db.audit(None, "ticket.void_withdraw", f"user:{u['id']}", json.dumps({"count": gone}))
     for r in db.reports_of(u["id"]):  # 通報の画像は消す（文字は残す）
         if r["image_count"] or os.path.isdir(retention.report_dir(r["id"])):
             retention.delete_report_images(r)

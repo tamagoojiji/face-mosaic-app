@@ -311,6 +311,12 @@ def _last_update_invoice(sub_id):
 
 
 def change(user, plan, hq):
+    """プラン変更は1件ずつ（同時に2回押されても、高画質を2つ付けない・差額を2回請求しない）。"""
+    with LOCK:
+        return _change(db.get_user(user["id"]), plan, hq)
+
+
+def _change(user, plan, hq):
     """有料プラン間の変更。上位へ・高画質追加は即時（差額をその場で登録カードに請求）、
     下位へ・高画質外しは次の更新日（pending・請求なし）。カードが通らなければ PaymentFailed（何も変えない）。
 
@@ -392,6 +398,8 @@ def cancel_subscription(user, must=False):
     if not sub_id:
         return None
     if not _api():
+        if must:
+            raise stripe.AuthenticationError("鍵が未設定")
         return _skip("cancel", user)
     try:
         _cancel_now(sub_id)

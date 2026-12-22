@@ -350,6 +350,97 @@ def test_card_kept_while_stripe_has_subscription(st, clock):  # noqa: F811
     assert st.cards[cus] == []
 
 
+def _crash(monkeypatch, name, fn):
+    """db.<name> の所で落ちたことにする。"""
+    real = getattr(db, name)
+
+    def boom(*a, **k):
+        raise RuntimeError("落ちた")
+    monkeypatch.setattr(db, name, boom)
+    with pytest.raises(RuntimeError):
+        fn()
+    monkeypatch.setattr(db, name, real)
+
+
+@pytest.mark.parametrize("name", ["update_user", "update_enrollment"])
+@pytest.mark.parametrize("frm,to", [("ticket", "standard"), ("standard", "ticket"), ("standard", "premium")])
+def test_crash_while_changing_never_charges_twice(st, clock, monkeypatch, frm, to, name):  # noqa: F811
+    """選び直しの途中で落ちた → 1/1 の請求は、どちらか1つか 0 円。画面の表示とも食い違わない。"""
+    c = signup()
+    register(c, st, frm, clock)
+    _crash(monkeypatch, name, lambda: enroll.change(user(c), to))
+    clock.t = START - 300
+    enroll.sweep_orphan_subs()
+    e, u, cus = db.enrollment(c.uid), user(c), user(c)["stripe_customer_id"]
+    due = st.due(cus)
+    clock.t = START + 60
+    enroll.charge_due()
+    enroll.sweep_orphan_subs()
+    assert st.due(cus) == due and (due == 0 or st.charged(cus) == 0)
+    if e["state"] == "ready" and e["choice"] == "ticket":
+        assert st.charged(cus) == 200 and not st.subs
+    elif e["state"] == "ready":
+        assert list(st.subs) == [u["stripe_subscription_id"]]
+    else:
+        assert e["state"] == "canceled" and st.charged(cus) == due == 0 and u["stripe_subscription_id"] is None
+
+
+def test_change_works_after_subscription_vanished(st, clock):  # noqa: F811
+    c = signup()
+    register(c, st, "standard", clock)
+    st.subs.clear()
+    assert c.post("/api/enroll/change", json={"choice": "premium"}).status_code == 200
+    assert list(st.subs) == [user(c)["stripe_subscription_id"]] and st.due(user(c)["stripe_customer_id"]) == 500
+
+
+def test_crash_while_canceling(st, clock, monkeypatch):  # noqa: F811
+    """取りやめの途中で落ちた → 契約の終わりの通知が 1/1 に届いても退会にならず、取りやめで終わる。"""
+    c = signup()
+    register(c, st, "standard", clock)
+    clock.t = START - 60
+    sub = dict(st.subs[user(c)["stripe_subscription_id"]])
+    _crash(monkeypatch, "update_user", lambda: enroll.cancel(user(c)))
+    assert not st.subs
+    clock.t = START + 60
+    assert webhook("customer.subscription.deleted", sub, clock.t).status_code == 200
+    u = user(c)
+    assert u["status"] == "active" and u["stripe_subscription_id"] is None and db.enrollment(c.uid)["state"] == "canceled"
+
+
+def test_double_click_adds_hq_once(person, clock, monkeypatch):  # noqa: F811
+    seen = []
+    u = person(plan="standard", sub_status="active", stripe_subscription_id="sub_hq", stripe_customer_id="cus_hq")
+    items = [{"id": "si_1", "price": {"id": "price_std"}}]
+    monkeypatch.setattr(billing.stripe.Subscription, "retrieve", lambda *a, **k: {"id": "sub_hq", "items": {"data": items}})
+    monkeypatch.setattr(billing.stripe.Subscription, "modify", lambda *a, **k: seen.append(k["items"]))
+    monkeypatch.setattr(billing, "_last_update_invoice", lambda *a: None)
+    for _ in range(2):  # 2回目は、1回目の前に読んだ古い利用者の情報で来る
+        billing.change(u, "standard", True)
+        items.append({"id": "si_2", "price": {"id": "price_hq"}}) if len(items) == 1 else None
+    assert len(seen) == 1
+
+
+def test_withdraw_without_key_does_not_finish(st, clock, monkeypatch):  # noqa: F811
+    c = signup()
+    register(c, st, "standard", clock)
+    monkeypatch.setattr(billing, "_api", lambda: False)
+    assert c.post("/api/me/withdraw", json={"reason": "unused"}).status_code == 502 and user(c)["status"] == "active"
+
+
+def test_refund_during_withdraw_does_not_revive_tickets(person, clock, monkeypatch):  # noqa: F811
+    u = person()
+    lot(u, 10, clock.t + 86400)
+    j = video(u)
+    real = db.delete_jobs_of
+
+    def slow(uid):
+        quota.refund_video(j)  # 退会の途中で、worker が失敗した分を戻した
+        return real(uid)
+    monkeypatch.setattr(db, "delete_jobs_of", slow)
+    main.withdraw_user(db.get_user(u["id"]), "unused")
+    assert db.ticket_balance(u["id"]) == 0
+
+
 def test_nothing_is_spent_after_withdraw(person, clock):  # noqa: F811
     u = person()
     lot(u, 10, clock.t + 86400)

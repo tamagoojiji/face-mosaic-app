@@ -157,14 +157,15 @@ def _enroll_subs(user):
 
 def _stop_unchosen(user, e):
     """選び終えた購読のほかに Stripe で生きている年内無料の購読を消す。消した数と、選び終えた購読が生きているかを返す。
-    カード登録が済んでいない人・取りやめた人は、購読を DB に書いた直後に落ちたものも含めて全部消す。"""
-    keep = None if e["state"] in ("need_card", "canceled") else user["stripe_subscription_id"]
+    カード登録が済んでいない人・取りやめた人・チケットを選んだ人は、購読を DB に書いた直後に落ちたものも含めて全部消す。"""
+    keep = None if e["state"] in ("need_card", "canceled") or e["choice"] == "ticket" else user["stripe_subscription_id"]
     live = [s["id"] for s in _enroll_subs(user)]
     for sid in live:
         if sid == keep:
             continue
         _stop_sub(sid)
-    if keep is None and user["stripe_subscription_id"] and user["sub_status"] == "trialing":  # 前の回に消した直後に落ちた分も
+    cur = user["stripe_subscription_id"]
+    if keep is None and cur and (cur in live or user["sub_status"] == "trialing"):  # 前の回に消した直後に落ちた分も
         db.update_user(user["id"], plan="free", hq=0, **SUB_CLEARED)
     return len(live) - (keep in live), keep in live
 
@@ -179,22 +180,21 @@ def _apply_choice(user, e, choice):
         return
     pid = billing.price_ids()[choice]
     meta = {"kind": "enroll", "user_id": str(user["id"]), "plan": choice}
-    if sub_id:
-        sub = billing._d(stripe.Subscription.retrieve(sub_id))
-        item = billing._items(sub)[0]
+    # Stripe で生きているものから1つだけ残す（作った直後・消した直後に落ちてもう一度来ても、2つ目を作らない・無いものを使わない）
+    subs = _enroll_subs(user)
+    use = next((s for s in subs if s["id"] == sub_id), None) or (subs[0] if subs else None)
+    for s in subs:
+        if s is not use:
+            _stop_sub(s["id"])
+    if use:
+        sub_id, item = use["id"], billing._items(use)[0]
         if (item.get("price") or {}).get("id") != pid:
             stripe.Subscription.modify(sub_id, items=[{"id": item["id"], "price": pid}], proration_behavior="none",
                                        metadata=meta)
     else:
-        for s in _enroll_subs(user):  # 作った直後に落ちてもう一度来たとき、2つ目を作らずにそれを使う
-            if not sub_id and (billing._items(s)[0].get("price") or {}).get("id") == pid:
-                sub_id = s["id"]
-            else:
-                _stop_sub(s["id"])
-        if not sub_id:
-            sub_id = billing._d(stripe.Subscription.create(
-                customer=user["stripe_customer_id"], items=[{"price": pid, "quantity": 1}], metadata=meta, off_session=True,
-                trial_end=int(e["start_at"])))["id"]
+        sub_id = billing._d(stripe.Subscription.create(
+            customer=user["stripe_customer_id"], items=[{"price": pid, "quantity": 1}], metadata=meta, off_session=True,
+            trial_end=int(e["start_at"])))["id"]
     db.update_user(user["id"], **dict(SUB_CLEARED, plan=choice, hq=0, launch_price=0, stripe_subscription_id=sub_id,
                                       sub_status="trialing", stripe_price_plan=pid,
                                       current_period_end=e["start_at"]))
@@ -315,10 +315,13 @@ def cancel(user):
             raise Closed("取りやめるものがありません")
         if not billing._api():
             raise StripeFailed()
+        # 先に「取りやめ」と書く。途中で落ちても、sweep_orphan_subs が契約を消して続きを終わらせる
+        db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
         if user.get("stripe_subscription_id"):
             try:
                 _stop_sub(user["stripe_subscription_id"])
             except stripe.StripeError as err:
+                db.update_enrollment(user["id"], state="ready", canceled_at=None)
                 log.warning("enroll 取りやめ失敗 user=%s: %s", user["id"], type(err).__name__)
                 raise StripeFailed() from err
         _mark_canceled(user)
@@ -338,7 +341,8 @@ def _mark_canceled(user):
 def on_sub_deleted(user):
     """無料期間中に購読が消えた（取りやめ・変更の途中・運営が Stripe で消した）→ 退会ではなく取りやめ扱い。扱ったら True。"""
     e = db.enrollment(user["id"])
-    if not e or e["state"] != "ready" or time.time() >= e["start_at"]:
+    if not e or not (e["state"] == "ready" and time.time() < e["start_at"]
+                     or e["state"] == "canceled" and user["sub_status"] == "trialing"):  # 後ろは取りやめの途中で落ちた分
         return False
     _mark_canceled(user)
     db.audit(None, "enroll.sub_deleted", f"user:{user['id']}", None)
@@ -517,8 +521,12 @@ def sweep_orphan_subs(now=None):
             if gone:
                 n += gone
                 discord.alert(f"選んでいない契約が Stripe に残っていたので消しました（請求なし）: {discord.who(u)}")
-            if e["state"] == "ready" and u["stripe_subscription_id"] and not kept:
-                discord.alert(f"1/1 から始まるはずの契約が Stripe にありません（確認が必要）: {discord.who(u)}")
+            if e["state"] == "ready" and e["choice"] != "ticket" and not kept:  # 変更の途中で落ちた・Stripe で消された
+                _mark_canceled(u)
+                discord.alert(f"1/1 から始まるはずの契約が Stripe に無いので、取りやめ扱いにしました（請求なし）: {discord.who(u)}")
+                notify.push_user("enroll", u, text=(
+                    f"1月1日からの{label(e['choice'])}の手続きが途中で止まったため、取りやめの扱いにしました。請求はありません。"
+                    "使う場合は、アプリの設定「1月1日からの使い方」からもう一度選んでください。"))
     if not failed:  # 失敗した人がいたら次の回（1分後）にやり直す
         db.set_setting("enroll_sweep_last", mark)
     return n
