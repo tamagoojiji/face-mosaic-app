@@ -37,8 +37,22 @@ img{display:block;width:100%;height:auto;border:1px solid var(--line);border-rad
 .qa{display:grid;gap:20px}
 .qa b{display:block}
 .jump{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:480px;margin:0 auto;padding:0 16px;min-height:48px}
+.top b{font-size:16px}
+.top a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
+.more{display:grid;gap:12px}
+details{border:1px solid var(--line);border-radius:10px;padding:0 16px}
+summary{padding:14px 0;font-weight:700;cursor:pointer}
+details[open]{padding-bottom:16px}
+details>*+*{margin-top:12px}
+summary+*{margin-top:0}
+dl{display:grid;gap:12px;margin:0}
+dt{font-weight:700}
+dd{margin:0}
+.list{display:grid;gap:10px;margin-top:12px;padding-left:1.2em}
 .foot{margin-top:40px;color:var(--sub)}
 </style></head><body>
+<div class="top"><b>取扱説明書</b><a href="/home">アプリのホームへ</a></div>
 <nav aria-label="取扱説明書"><a href="overview.html" aria-current="page">はじめに</a><a href="photo.html">写真</a><a href="video.html">動画</a></nav>
 <main class="page">
 <header><h1>らくらくモザイクの<span class="nw">使い方</span></h1>
@@ -60,7 +74,19 @@ img{display:block;width:100%;height:auto;border:1px solid var(--line);border-rad
 <section class="step"><h3><span class="num">5</span>保存する</h3><img src="img/g-photo-save.png" alt="「写真に保存する」のボタン" width="780" height="400"><p>「写真に保存する」を押します。動画では「動画に保存する」です。</p></section>
 <div class="btns"><a class="btn" href="photo.html">写真の手順をくわしく見る</a><a class="btn" href="video.html">動画の手順をくわしく見る</a></div>
 <h2>困ったとき</h2>
-<div class="qa"><p><b>「先に受付の公式 LINE を…」と出た</b>はじめての人に出ることがあります。画面のボタンから友だち追加し、LINE に届く案内に沿って登録します。</p><p><b>隠したい顔が残った</b>完成の画面から選び直せます。元の写真と動画が消えるまでの24時間以内です。アプリが見つけられなかった顔には、モザイクをかけられません。</p><p><b>送った写真や動画はどうなる？</b>元のものは完成から24時間、完成したものは30日で自動で消えます。必要なものは早めに保存してください。</p><p><b>料金を見たい</b>ホームの「プランとチケットを見る」で確かめられます。</p><p><b>それでも解決しない</b>「設定」の「問題を報告する」から送るか、<a href="mailto:contact@tetraris.com">contact@tetraris.com</a> へ連絡してください。</p></div>
-<div class="btns"><a class="btn pri" href="https://mosaic.tamago-ai-world.com">アプリを開く</a></div>
+<div class="qa"><p><b>「先に受付の公式 LINE を…」と出た</b>はじめての人に出ることがあります。画面のボタンから友だち追加し、LINE に届く案内に沿って登録します。</p><p><b>隠したい顔が残った</b>完成の画面から選び直せます。元の写真と動画が消えるまでの24時間以内です。アプリが見つけられなかった顔には、モザイクをかけられません。</p><p><b>それでも解決しない</b>「設定」の「問題を報告する」から知らせてください。</p></div>
+<h2>料金・契約・お知らせ</h2>
+<div class="more">
+<details><summary>料金とチケット</summary><dl><div><dt>スタンダード　月300円（税込）</dt><dd>写真 月50枚・動画 月10本</dd></div><div><dt>プレミアム　月500円（税込）</dt><dd>月の上限なし。1日の上限は、写真100枚・動画20本・動画の合計30分</dd></div><div><dt>チケット10枚　200円（税込）</dt><dd>写真1枚に1枚、動画1本に3枚使います。買った日から{{ticket_days}}日で使えなくなります。</dd></div><div><dt>高画質オプション　月＋500円（税込）</dt><dd>月額プランに付けると、動画を元の画質で書き出せます。スマホで見るだけなら、差はほとんど分かりません。<a class="jump" href="video.html#hq">付ける前に知っておくこと</a></dd></div></dl><p>動画は1本3分までです。申し込みと購入は、ホームの「プランとチケットを見る」からできます。お支払いのあとの返金はありません。</p></details>
+<details><summary>1月1日の自動の切り替え</summary><p><span class="nw">2026年12月25日</span>までに登録し、カードを登録した人が対象です。<span class="nw">12月31日</span>までは無料です。</p><p><span class="nw">2027年1月1日</span>に、選んだプランかチケットへ自動で移り、登録したカードに請求します。月額プランは毎月1日に自動で更新します。チケットを自動で買うのは1回だけです。</p><p>変更と取りやめは、<span class="nw">12月31日</span>までに「設定」の「<span class="nw">1月1日</span>からの使い方」からできます。取りやめると請求はありません。</p></details>
+<details><summary>プランの変更</summary><dl><div><dt>上のプランにする・高画質オプションを付ける</dt><dd>すぐに変わります。差額をその場で請求します。金額は押す前に出ます。</dd></div><div><dt>下のプランにする・高画質オプションを外す</dt><dd>次の更新日に変わります。それまでは今のまま使えます。</dd></div></dl></details>
+<details><summary>解約と退会の違い</summary><dl><div><dt>解約（期間の終わりまで使う）</dt><dd>「設定」の「解約する」から。次の更新日の前日まで使えます。そのあと自動で退会になり、写真と動画も消えます。使えるチケットが残っていれば退会にならず、チケットだけで使えます。更新日の前日までは取り消せます。</dd></div><div><dt>退会（すぐにやめる）</dt><dd>「設定」のいちばん下の「退会する」から。残りの期間とチケットは無くなり、写真と動画もすぐ消えます。</dd></div></dl><p>どちらも返金はありません。</p></details>
+<details><summary>支払いに失敗したとき</summary><p>新しく送ることと書き出しが止まります。完成したものは保存できます。</p><p>7日以内に「設定」の「支払いを管理する」からカードを直すと、元どおり使えます。7日を過ぎると、次の更新日に契約が終わります。</p></details>
+<details><summary>保存期限</summary><dl><div><dt>元の写真・動画</dt><dd>完成から24時間</dd></div><div><dt>完成した写真・動画</dt><dd>30日</dd></div><div><dt>動画の顔を選ぶ途中・確認の途中</dt><dd>3時間</dd></div><div><dt>送信の途中で止めた動画</dt><dd>24時間</dd></div></dl><p>期限が来ると自動で消え、元に戻せません。顔を探す処理はこのアプリのサーバーの中だけで行い、外部の AI サービスには送りません。</p></details>
+<details><summary>LINE のお知らせ</summary><p>公式アカウントを友だち追加していると、顔を選べるようになったとき、完成したとき、処理できなかったとき、契約や支払いのことを LINE で知らせます。</p><p>届かないときや、月の上限になったときは、ホームの一覧で確かめられます。オンとオフは「設定」の「LINE 通知」で変えられます。</p></details>
+<details><summary>問題の報告</summary><p>「設定」の「問題を報告する」で、近いものを1つ選び、「運営に報告を送る」を押します。スクリーンショットも付けられます。</p><p>メールは <a href="mailto:contact@tetraris.com">contact@tetraris.com</a> です。</p></details>
+</div>
+<p style="margin-top:16px">くわしい条件: <a href="/legal/terms">利用規約</a>・<a href="/legal/tokushoho">特定商取引法に基づく表記</a></p>
+<div class="btns"><a class="btn pri" href="/home">アプリのホームへ</a></div>
 <p class="foot">画面の人物は架空のイラストです。黄色い指は説明のための印です。<br>らくらくモザイク（アプリの中の名前は「顔モザイク」）　運営：Tetraris</p>
 </main></body></html>

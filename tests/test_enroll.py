@@ -618,7 +618,7 @@ def test_plans_api_and_other_users(st, clock):
 def test_ticket_days_shown_from_one_constant(st, clock, monkeypatch):
     c = TestClient(main.app)
     monkeypatch.setattr(quota, "TICKET_VALID_DAYS", 77)
-    for p in ("/legal/terms", "/legal/tokushoho", "/manual/guide"):
+    for p in ("/legal/terms", "/legal/tokushoho", "/manual/overview"):
         t = c.get(p).text
         assert "77日" in t and "{{" not in t, p
 

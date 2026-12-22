@@ -37,8 +37,22 @@ img{display:block;width:100%;height:auto;border:1px solid var(--line);border-rad
 .qa{display:grid;gap:20px}
 .qa b{display:block}
 .jump{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:480px;margin:0 auto;padding:0 16px;min-height:48px}
+.top b{font-size:16px}
+.top a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none}
+.more{display:grid;gap:12px}
+details{border:1px solid var(--line);border-radius:10px;padding:0 16px}
+summary{padding:14px 0;font-weight:700;cursor:pointer}
+details[open]{padding-bottom:16px}
+details>*+*{margin-top:12px}
+summary+*{margin-top:0}
+dl{display:grid;gap:12px;margin:0}
+dt{font-weight:700}
+dd{margin:0}
+.list{display:grid;gap:10px;margin-top:12px;padding-left:1.2em}
 .foot{margin-top:40px;color:var(--sub)}
 </style></head><body>
+<div class="top"><b>取扱説明書</b><a href="/home">アプリのホームへ</a></div>
 <nav aria-label="取扱説明書"><a href="overview.html">はじめに</a><a href="photo.html" aria-current="page">写真</a><a href="video.html">動画</a></nav>
 <main class="page">
 <header><h1>写真にモザイクをかける</h1>
@@ -69,6 +83,6 @@ img{display:block;width:100%;height:auto;border:1px solid var(--line);border-rad
 <p style="margin-top:10px">顔を選ぶ画面の上のほうで切り替えます。</p>
 <h2>困ったとき</h2>
 <div class="qa"><p><b>隠したい顔に枠が出ない</b>「自信の低い枠も表示」にチェックを入れます。増えた枠のうち、モザイクがいらないものはタップします。それでも枠が出ない顔には、モザイクをかけられません。</p><p><b>顔が小さくて押しにくい</b>写真の右上の「＋」で大きくします。</p><p><b>保存したあとで直したい</b>完成の画面の「残す顔を選び直す」を押します。完成から24時間以内です。</p></div>
-<div class="btns"><a class="btn pri" href="https://mosaic.tamago-ai-world.com">アプリを開く</a></div>
+<div class="btns"><a class="btn pri" href="/home">アプリのホームへ</a></div>
 <p class="foot">画面の人物は架空のイラストです。黄色い指は説明のための印です。<br>らくらくモザイク（アプリの中の名前は「顔モザイク」）　運営：Tetraris</p>
 </main></body></html>

@@ -538,9 +538,11 @@ def manual_img(name: str):
 
 @app.get("/manual/{name}")
 def manual_page(name: str):
-    """使い方の説明書（簡易 quick・詳細 guide・テスター向けお知らせ。ログイン不要）。"""
+    """取扱説明書（overview 全体・photo 写真・video 動画）とテスター向けお知らせ。ログイン不要。"""
     name = name.removesuffix(".html")
-    if name not in ("quick", "guide", "update-2026-11-05"):
+    if name in ("quick", "guide"):  # 旧説明書。ファイルは戻すときのために残してある
+        return RedirectResponse("/manual/overview", status_code=302)
+    if name not in ("overview", "photo", "video", "update-2026-11-05"):
         raise HTTPException(404, "見つかりません")
     return _render(os.path.join(MANUAL, name + ".html"))
 
@@ -1392,7 +1394,7 @@ def api_agree(request: Request):
     u = require_api(request)
     if not u["agreed_at"]:
         db.update_user(u["id"], agreed_at=time.time())
-    return JSONResponse({"ok": True, "next": "/start" if quota.needs_card(u) else "/manual/quick"}, headers=NO_STORE)
+    return JSONResponse({"ok": True, "next": "/start" if quota.needs_card(u) else "/manual/overview"}, headers=NO_STORE)
 
 
 @app.post("/api/me/notify")
