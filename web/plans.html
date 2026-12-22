@@ -27,7 +27,11 @@ h2 + .note{margin:0 0 var(--s3)}
 .plan.tk .unit{background:var(--surface)}
 .plan .note{margin:0 0 var(--s3)}
 .opt{border:1.5px solid var(--line);border-radius:var(--radius);padding:var(--s2) var(--s4) var(--s4);margin:var(--s3) 0 0;background:var(--paper)}
-.opt .d{font-size:14px;margin:0}
+.opt h3{font-size:18px;margin:var(--s2) 0 var(--s1)}
+.opt .d{font-size:15px;margin:0}
+.opt .cau{font-size:15px;font-weight:700;margin:var(--s3) 0 var(--s1)}
+.opt ul{font-size:15px;line-height:1.6;margin:0 0 var(--s3);padding-left:1.2em}
+.opt li + li{margin-top:var(--s1)}
 .opt .pr{font-size:14px;font-weight:600;margin:var(--s2) 0 0}
 </style>
 </head><body>
@@ -51,9 +55,17 @@ h2 + .note{margin:0 0 var(--s3)}
   <p class="note">写真も動画も送れます。動画は1本3分までです。</p>
   <ul class="plans" id="list"></ul>
   <section class="opt" id="opt" aria-labelledby="optl" hidden>
-    <label class="sw"><span class="lb" id="optl">高画質オプション <span class="nw">＋500円/月</span></span><span class="st" id="optst"></span><input type="checkbox" id="hq" disabled><span class="track" aria-hidden="true"></span></label>
-    <p class="d">月額プランに付けられます。元の解像度と fps で書き出します（HDR は通常の色に変換）</p>
+    <h3 id="optl">高画質オプション <span class="nw">＋500円/月</span></h3>
+    <p class="d">月額プランに付けられます。元の解像度と fps で書き出します。</p>
+    <p class="cau">付ける前に確かめてください</p>
+    <ul>
+      <li>差が分かるのは、パソコンやテレビで見るときと、拡大するときです。スマホで見るだけなら、ほとんど分かりません。</li>
+      <li>1080p・30コマで撮った動画は、付けても同じです。</li>
+      <li>明るさの幅が広い HDR の動画は、付けても普通の色に変わります。</li>
+      <li>書き出しに時間がかかります。4K・60コマの動画1分で約13分です（通常は約1分）。動画は1本ずつ処理するので、混んでいるときは、ほかの人の動画も含めて順番待ちになります。</li>
+    </ul>
     <p class="pr" id="optpr"></p>
+    <label class="sw"><span class="lb">高画質オプションを付ける</span><span class="st" id="optst"></span><input type="checkbox" id="hq" disabled><span class="track" aria-hidden="true"></span></label>
     <p class="note" id="optnow"></p>
   </section>
 
@@ -123,9 +135,10 @@ function unit(label, value, tail) { const p = el('p', 'unit'); p.append(label, e
     const pv = await post('/api/billing/preview', { plan, hq });
     const day = pv.next_date ? md(pv.next_date) : '次の更新日';
     const name = label(plan) + (hq ? '＋高画質' : '');
-    const msg = pv.immediate.length
+    const slow = hq && !me.hq ? '高画質の書き出しは、4K・60コマの動画1分で約13分かかります（通常は約1分）。混んでいるときは順番待ちになります。\n' : '';
+    const msg = slow + (pv.immediate.length
       ? '差額' + yen(pv.now) + 'を登録しているカードに請求します。\n次回（' + day + '）からは月' + yen(pv.monthly) + 'になります。\n' + name + 'プランに切り替えますか？'
-      : '次回（' + day + '）からは月' + yen(pv.monthly) + 'になります。それまでは今のプランのまま使えます。\n' + name + 'プランに切り替えますか？';
+      : '次回（' + day + '）からは月' + yen(pv.monthly) + 'になります。それまでは今のプランのまま使えます。\n' + name + 'プランに切り替えますか？');
     if (!confirm(msg)) return false;
     const r = await post('/api/billing/change', { plan, hq });
     const flash = pv.immediate.length ? yen(r.charged || 0) + 'を請求しました。プランを ' + name + ' に変えました' : '次回から ' + name + ' に変わります';
