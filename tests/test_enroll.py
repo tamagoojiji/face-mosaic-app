@@ -48,6 +48,7 @@ class FakeStripe:
         self.lost_reply = False  # 決済は成立したのに、応答だけ届かない
         o = lambda d: stripe.StripeObject.construct_from(d, "k")  # noqa: E731
         for cls, name in ((stripe.Customer, "create"), (stripe.Customer, "modify"), (stripe.checkout.Session, "create"),
+                          (stripe.checkout.Session, "expire"), (stripe.checkout.Session, "retrieve"),
                           (stripe.SetupIntent, "retrieve"), (stripe.Subscription, "create"),
                           (stripe.Subscription, "retrieve"), (stripe.Subscription, "modify"),
                           (stripe.Subscription, "cancel"), (stripe.PaymentMethod, "list"),
@@ -112,7 +113,21 @@ class FakeStripe:
     def charged(self, cid):
         return sum(p["amount_received"] for p in self.pis.values() if p["customer"] == cid and p["status"] == "succeeded")
 
+    def Session_expire(self, sid):
+        if self.sessions[sid].get("status", "open") != "open":
+            raise stripe.InvalidRequestError("Only Checkout Sessions with a status in [\"open\"] can be expired", "session")
+        self.sessions[sid]["status"] = "expired"
+        return self.sessions[sid]
+
+    def Session_retrieve(self, sid):
+        return self.sessions[sid]
+
     def Session_create(self, **kw):
+        if kw["mode"] == "subscription":
+            assert kw["allowed_payment_method_types"] == ["card"] and kw.pop("stripe_version")
+            s = {"id": self.id("cs"), "object": "checkout.session", "url": "https://checkout.test/x", **kw}
+            self.sessions[s["id"]] = s
+            return s
         if kw["mode"] == "payment":
             assert kw["allowed_payment_method_types"] == ["card"] and kw.pop("stripe_version") and "{CHECKOUT_SESSION_ID}" in kw["success_url"]
             s = {"id": self.id("cs"), "object": "checkout.session", "url": "https://checkout.test/x", **kw}
@@ -165,10 +180,23 @@ class FakeStripe:
     def finish_card(self, sid):
         """利用者が Checkout でカードを入れ終えた → Webhook の中身。"""
         s = self.sessions[sid]
+        s["status"] = "complete"
         pm, si = self.id("pm"), self.id("seti")
         self.cards[s["customer"]].append(pm)
         self.setups[si] = {"id": si, "object": "setup_intent", "status": "succeeded", "payment_method": pm}
         return dict(s, setup_intent=si, status="complete", payment_status="no_payment_required")
+
+    def finish_sub(self, sid, status="active"):
+        """利用者が月額の Checkout で払い終えた → Webhook の中身。"""
+        s = self.sessions[sid]
+        s["status"] = "complete"
+        cid = s.get("customer") or self.id("cus")
+        self.cards.setdefault(cid, [])
+        sub = {"id": self.id("sub"), "object": "subscription", "customer": cid, "metadata": s["metadata"], "status": status,
+               "current_period_end": self.clock.t + 31 * 86400,
+               "items": {"data": [{"id": self.id("si"), "price": {"id": s["line_items"][0]["price"]}}]}}
+        self.subs[sub["id"]] = sub
+        return dict(s, customer=cid, subscription=sub["id"], payment_status="paid" if status == "active" else "unpaid")
 
     def due(self, cid):
         """1/1 0:00 に Stripe が請求する金額（生きている購読の合計）。"""
@@ -202,6 +230,7 @@ def st(monkeypatch, clock):
     db.set_setting("signup_tester_days", "9")  # 本番の値（年内無料が優先されること）
     with db.connect() as con:  # 前の試験の人を定期処理の対象にしない
         con.execute("DELETE FROM enrollments")
+        con.execute("DELETE FROM checkout_sessions")
         con.execute("DELETE FROM settings WHERE key='enroll_sweep_last'")
     fake = FakeStripe(monkeypatch, clock)
     fake.pushed = []
@@ -433,9 +462,8 @@ def test_cancel_charges_nothing_and_stays_free(st, clock, choice):
         webhook("customer.subscription.deleted", s, clock.t)
     u = user(c)
     assert u["status"] == "active" and quota.blocked(u) is None and quota.limits(u)["images"] is None  # 12/31 まで使える
-    clock.t = START
+    clock.t = START  # 1/1 0:00:00 ちょうどから使えない
     assert quota.limits(user(c))["tester"] is False
-    clock.t = START + 1
     assert quota.blocked(user(c)) == "trial_expired"
 
 

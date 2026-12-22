@@ -70,7 +70,7 @@ async def review_loop():
 async def enroll_loop():
     """年内無料の人: 1/1 のチケット自動購入・事前の知らせ・契約の突き合わせ（1分ごと。することが無ければ何もしない）。"""
     while True:
-        for fn in (enroll.charge_due, enroll.send_notices, enroll.sweep_orphan_subs):
+        for fn in (enroll.charge_due, enroll.send_notices, enroll.sweep_orphan_subs, enroll.retry_forget_cards):
             try:
                 await asyncio.to_thread(fn)
             except Exception as e:  # 定期処理は止めない
@@ -314,11 +314,13 @@ def reactivate_user(u, name):
     （前回が NULL のときだけ初回登録日＋7日。過去なら期限切れ＝プランを選ぶまで使えない）。"""
     trial = u["trial_ends_at"] or ((u["created_at"] or time.time()) + db.TRIAL_DAYS * 86400)
     cols = {} if u.get("line_channel_no") is not None else {"line_channel_no": db.assign(u["line_user_id"])}
-    db.update_user(u["id"], status="active", display_name=name, plan="free", hq=0, notify=1, ig_asked_at=None,
-                   agreed_at=None, trial_ends_at=trial, **cols)
+    cols.update(status="active", display_name=name, plan="free", hq=0, notify=1, ig_asked_at=None, agreed_at=None,
+                trial_ends_at=trial)
     start = quota.enroll_window()
     if start and quota.setting("signup_free_rejoin") == "1" and u["role"] != "admin":  # 年内無料は登録し直しも新規と同じ
-        db.start_enrollment(u["id"], start)
+        db.start_enrollment(u["id"], start, **cols)
+    else:
+        db.update_user(u["id"], **cols)
     u = db.get_user(u["id"])
     discord.usage(f"新規登録（退会後の再登録）: {discord.who(u)}")
     _notify_registered(u)
@@ -356,10 +358,8 @@ def _login_line_user(request, line_user_id, name, friend=None):
             cols["line_friend"] = 0
         try:
             u = db.create_user(line_user_id=line_user_id, display_name=name, line_channel_no=no,
-                               trial_ends_at=time.time() + db.TRIAL_DAYS * 86400, **cols)
+                               trial_ends_at=time.time() + db.TRIAL_DAYS * 86400, enroll_start=free_start, **cols)
             if free_start:
-                db.start_enrollment(u["id"], free_start)
-                u = db.get_user(u["id"])
                 discord.usage(f"新規登録（年内無料・カード登録待ち）: {discord.who(u)}")
             elif tester:
                 discord.usage(f"新規登録（テスター・{last.month}/{last.day}まで）: {discord.who(u)}")
@@ -665,12 +665,14 @@ def _check_blocked(u, job=None):
 
 
 @app.post("/api/photos")
-def upload_photo(request: Request, file: UploadFile = File(...)):
+def upload_photo(request: Request, file: UploadFile = File(...), use_tickets: str = Form("")):
     u = require_api(request)
     _check_blocked(u)
-    msg = quota.check_image(u)
-    if msg:
-        raise HTTPException(402, msg)
+    q, ok = quota.quote(u, "image"), use_tickets == "1"
+    if q["msg"]:
+        raise HTTPException(402, q["msg"])
+    if q["tickets"] and not ok:  # 画面を開いたあとに枠が無くなった。黙ってチケットを使わない
+        raise HTTPException(409, quota.need_tickets_msg(q["tickets"]))
     job_id = secrets.token_urlsafe(9)
     d = job_dir(job_id)
     os.makedirs(d, exist_ok=True)
@@ -694,7 +696,7 @@ def upload_photo(request: Request, file: UploadFile = File(...)):
     except photo.nsfw.Blocked as e:
         # 運営の確認待ちにする（元の写真は hold.bin で残す）。Discord に置けなければ削除する
         os.replace(raw, os.path.join(d, "hold.bin"))
-        db.insert_job(job_id, kind="image", status="nsfw_check", bytes=size, user_id=u["id"],
+        db.insert_job(job_id, kind="image", status="nsfw_check", bytes=size, user_id=u["id"], ticket_ok=1 if ok else None,
                       mosaic_style=quota.default_style(), expires_at=time.time() + quota.source_hours() * 3600)
         if review.hold(db.get_job(job_id), e):
             raise HTTPException(409, review.WAIT_MSG)
@@ -714,16 +716,16 @@ def upload_photo(request: Request, file: UploadFile = File(...)):
         json.dump(r["faces"], f)
     if r["warn"]:
         log.warning("detect: %s", r["warn"])
-    db.insert_job(job_id, kind="image", status="awaiting_pick", src_path=src, bytes=size, user_id=u["id"],
+    db.insert_job(job_id, kind="image", status="uploading", src_path=src, bytes=size, user_id=u["id"],
                   width=r["width"], height=r["height"], mosaic_style=quota.default_style(),
                   expires_at=time.time() + quota.source_hours() * 3600)
     try:
-        used = quota.count_image(u["id"], job_id)
+        used = quota.count_image(u["id"], job_id, allow_tickets=ok, status="awaiting_pick")
     except quota.OverQuota as e:  # 同時に送って、先の1枚で枠とチケットが無くなった
         shutil.rmtree(d, ignore_errors=True)
         with db.connect() as con:
             con.execute("DELETE FROM jobs WHERE id=?", (job_id,))
-        raise HTTPException(402, str(e))
+        raise HTTPException(409 if isinstance(e, quota.NeedTickets) else 402, str(e))
     if used:
         log.info("photo %s チケット %d 枚", job_id, used)
     log.info("photo %s %dx%d 候補 %d 件 %.2fs", job_id, r["width"], r["height"],
@@ -1066,6 +1068,8 @@ async def upload_diag(request: Request, job_id: str):
 @app.post("/api/uploads/{job_id}/complete")
 async def complete_upload(request: Request, job_id: str):
     u = require_api(request)
+    # 本文は最初に読む（下の「受け取り中か」の確認から COMPLETING に入れるまでに await を挟むと、2回受け取れてしまう）
+    ok = (await _json_body(request)).get("use_tickets") is True if await request.body() else False
     j = _video(request, job_id, ("uploading",))
     info = _upload_info(j)
     missing = [n for n in range(info["parts"]) if n not in set(info["received"])]
@@ -1073,6 +1077,11 @@ async def complete_upload(request: Request, job_id: str):
         raise HTTPException(409, f"まだ届いていない部分があります（{len(missing)} か所）。続きから送ります")
     if job_id in COMPLETING:
         raise HTTPException(409, "受け取り中です。少しお待ちください")
+    # 本人がチケットを使うと選んでいないのに枠が無くなっていたら、つなぐ前に聞き返す（届いた分はそのまま残る）
+    q = quota.quote(u, "video", j["duration_sec"] or 0)
+    if q["tickets"] and not ok:
+        return JSONResponse({"need_tickets": q["tickets"], "balance": q["balance"], "detail": quota.need_tickets_msg(q["tickets"])},
+                            status_code=409, headers=NO_STORE)
     COMPLETING.add(job_id)
     d = job_dir(job_id)
     src = os.path.join(d, "src.mp4")
@@ -1105,7 +1114,7 @@ async def complete_upload(request: Request, job_id: str):
             reject(msg, code=402)
         try:  # 数えるのと「解析待ちに並べる」を同時に書く（数えずに処理が始まる・数えたまま止まる、を防ぐ）
             used = await asyncio.to_thread(lambda: quota.count_video(
-                db.get_job(job_id), v["duration"], status="queued", src_path=src, duration_sec=round(v["duration"], 2),
+                db.get_job(job_id), v["duration"], allow_tickets=ok, status="queued", src_path=src, duration_sec=round(v["duration"], 2),
                 width=v["out_width"], height=v["out_height"], fps=v["fps"], expires_at=None, queued_at=time.time()))
         except quota.OverQuota as e:
             reject(str(e), code=402)
@@ -1651,6 +1660,16 @@ def _require_open(u):
         raise HTTPException(403, "いまは新しい申し込みと購入を受け付けていません。始まる日はプランの画面でお知らせします")
 
 
+async def _open_checkout(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except billing.CheckoutPending as e:
+        raise HTTPException(409, str(e))
+    except stripe.StripeError as e:
+        log.warning("checkout 失敗: %s", type(e).__name__)
+        raise HTTPException(502, "決済サービスにつながりませんでした。請求はしていません。少し待ってもう一度お試しください")
+
+
 @app.post("/api/billing/checkout")
 async def api_checkout(request: Request):
     u = require_api(request)
@@ -1661,7 +1680,7 @@ async def api_checkout(request: Request):
     _require_open(u)
     if u.get("sub_status") in ("active", "trialing", "canceling", "past_due"):
         raise HTTPException(400, "すでに契約中です。プランの変更はこの画面の各プランから選んでください")
-    url = await asyncio.to_thread(billing.checkout_url, u, plan, hq, _base_url(request))
+    url = await _open_checkout(billing.checkout_url, u, plan, hq, _base_url(request))
     return JSONResponse({"url": url}, headers=NO_STORE)
 
 
@@ -1675,7 +1694,7 @@ async def api_buy_tickets(request: Request):
         raise HTTPException(403, quota.BLOCKED_MSG["card_required"])
     if u.get("sub_status") == "past_due":
         raise HTTPException(400, quota.BLOCKED_MSG["past_due"])
-    url = await asyncio.to_thread(billing.ticket_checkout_url, u, _base_url(request))
+    url = await _open_checkout(billing.ticket_checkout_url, u, _base_url(request))
     return JSONResponse({"url": url}, headers=NO_STORE)
 
 

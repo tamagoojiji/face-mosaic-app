@@ -125,6 +125,7 @@ const TYPE = new URLSearchParams(location.search).get('type') === 'photo' ? 'pho
 $(TYPE).hidden = false;
 $(TYPE === 'video' ? 'tabv' : 'tabp').setAttribute('aria-current', 'page');
 
+let phTicket = false;  // 写真: チケットを使うと画面に出して送る
 // 枠で送るか、チケットを何枚使うかを、送る前に出す（決めるのはサーバー。受け取ったときに枠 → チケットの順で使う）
 const leftText = (c, n) => 'チケットを' + n + '枚使います（残り' + c.tickets + '枚 → 送ったあと' + (c.tickets - n) + '枚）';
 const needTicket = (c, dur) => c.plan_video_sec !== null && (c.plan_video_sec === 0 || dur > c.plan_video_sec + 0.5);
@@ -190,7 +191,7 @@ function sendPhoto(f) {
   if (f.size > MAX) { fail('この写真は ' + (f.size / 1048576).toFixed(1) + 'MB あります。30MBまでの写真を選んでください'); return; }
   $('drop').style.display = 'none'; $('prog').hidden = false; setPct(0);
   $('plabel').textContent = '送信しています… 0%';
-  const fd = new FormData(); fd.append('file', f, f.name || 'photo.jpg');
+  const fd = new FormData(); fd.append('file', f, f.name || 'photo.jpg'); if (phTicket) fd.append('use_tickets', '1');
   const x = new XMLHttpRequest();
   x.open('POST', '/api/photos');
   x.upload.onprogress = e => {
@@ -202,6 +203,7 @@ function sendPhoto(f) {
   x.onload = () => {
     if (x.status === 401) { location.href = '/'; return; }
     let j = null; try { j = JSON.parse(x.responseText); } catch (e) { }
+    if (x.status === 409) photoCost();  // 枠が無くなっていた → 次はチケットの枚数を出して送ってもらう
     if (x.status !== 200 || !j) { fail((j && j.detail) || (x.status === 413 ? '写真は30MBまでです' : '送信に失敗しました。もう一度お試しください'), x.status === 402); return; }
     location.href = '/pick/' + j.id;
   };
@@ -210,7 +212,7 @@ function sendPhoto(f) {
 }
 
 // ------------------------------------------------------------ 動画（8MB ごとに分割・途中から再開）
-let CFG = null, cur = null;  // cur = {file, key, up}
+let CFG = null, tkOk = false, cur = null;  // cur = {file, key, up}
 let sending = false, putX = null, lastProg = 0, onVisible = null, wake = null, diag = null;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -353,8 +355,16 @@ async function sendAll() {
   }
   diagSend();
   vpct(100, '届きました。受け取りを確認しています…', '');
+  const done = () => fetch('/api/uploads/' + up.id + '/complete', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ use_tickets: tkOk }) });
   try {
-    const j = await api('/api/uploads/' + up.id + '/complete', { method: 'POST' });
+    let r = await done(), j = await r.json().catch(() => null);
+    if (r.status === 409 && j && j.need_tickets) {  // 送っている間に、ほかの送信で枠が無くなった
+      CFG.tickets = j.balance; CFG.plan_video_sec = 0; $('vprog').hidden = true;
+      if (!await askTicket(0)) { vfail('送信を止めました。同じ動画をもう一度選ぶと、続きから送れます', false); return; }
+      tkOk = true; $('vprog').hidden = false; r = await done(); j = await r.json().catch(() => null);
+    }
+    if (r.status === 401) { location.href = '/'; return; }
+    if (!r.ok || !j) { const e = new Error((j && j.detail) || '通信に失敗しました。電波のよい場所でもう一度お試しください'); e.status = r.status; throw e; }
     store.del(key);
     location.href = '/status/' + j.id;
   } catch (e) {
@@ -413,6 +423,7 @@ $('vfile').addEventListener('change', async () => {
   }
   cur = { file: f, key, up }; diag = null;
   saveMeta(f, up.id, dur);
+  tkOk = needTicket(CFG, dur);  // ここまで来ていれば、チケットを使うことは選んである
   const est = CFG.est;
   $('vlead').textContent = (dur ? mmss(dur) + '・' : '') + mb(f.size) + ' の動画を送ります。' + (est && dur
     ? '届いてから顔を選べるまで 約' + ceilMin(est.prep_per_min * dur / 60 + est.queue_sec) + '分'
@@ -420,7 +431,11 @@ $('vfile').addEventListener('change', async () => {
   sendParts();
 });
 if (TYPE === 'photo') {  // 今月の写真を使いきっていたら、選ぶ前に理由と次の一歩を出す
+  photoCost();
+}
+function photoCost() {
   api('/api/config').then(c => {
+    phTicket = c.ticket_image > 0;
     if (c.image_block) { fail(c.image_block, true); return; }
     if (c.ticket_image) { $('pcost').textContent = '写真1枚に' + leftText(c, c.ticket_image); $('zsend').textContent = 'チケット' + c.ticket_image + '枚で、この写真を送る'; $('pcost').hidden = false; }
     else if (c.tickets) { $('pcost').textContent = '今回は' + c.plan_label + 'プランの枠で送ります。チケットは使いません（残り' + c.tickets + '枚）'; $('pcost').hidden = false; }

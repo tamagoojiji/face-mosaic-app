@@ -281,7 +281,7 @@ def trial_over(user, now=None):
     now = time.time() if now is None else now
     t = user.get("trial_ends_at")
     return (user.get("plan") or "free") == "free" and bool(user.get("line_user_id")) and t is not None \
-        and t < now and not is_tester(user, now)
+        and t <= now and not is_tester(user, now)
 
 
 def blocked(user, now=None):
@@ -391,7 +391,15 @@ class OverQuota(Exception):
     """受け取りの直前に枠とチケットが無くなった（同時に送った等）。"""
 
 
-def _charge(user_id, job_id, kind, seconds, now, force, job_cols):
+class NeedTickets(OverQuota):
+    """枠が無くチケットなら送れるが、本人がまだチケットを使うと選んでいない（黙って使わない）。"""
+
+
+def need_tickets_msg(n):
+    return f"ほかに送った分で枠を使い切りました。続けるにはチケットを{n}枚使います"
+
+
+def _charge(user_id, job_id, kind, seconds, now, force, allow_tickets, job_cols):
     """枠かチケットを1件ぶん使い、jobs に記録する。判定から記録まで1つのトランザクション（書き込みロックを先に取る）。"""
     now = time.time() if now is None else now
     month, day = month_of(now), day_of(now)
@@ -402,6 +410,10 @@ def _charge(user_id, job_id, kind, seconds, now, force, job_cols):
                     db.ticket_balance_in(con, user_id, now), now)
         if d["msg"] and not force:
             raise OverQuota(d["msg"])
+        if d["tickets"] and not allow_tickets:
+            if not force:
+                raise NeedTickets(need_tickets_msg(d["tickets"]))
+            d["tickets"] = 0
         cols = dict(job_cols, usage_month=month, usage_day=day, ticket_count=d["tickets"] or None)
         if d["tickets"]:
             if not db.use_tickets_in(con, user_id, job_id, d["tickets"], now):
@@ -417,19 +429,19 @@ def _charge(user_id, job_id, kind, seconds, now, force, job_cols):
     return d["tickets"]
 
 
-def count_image(user_id, job_id, force=False, now=None):
+def count_image(user_id, job_id, force=False, now=None, allow_tickets=True, **job_cols):
     """写真を1枚数える（枠 → チケット）。使ったチケットの枚数を返す。無ければ OverQuota。
     force=True は運営の確認を通した分（枠が無くても通す）。"""
-    return _charge(user_id, job_id, "image", 0.0, now, force, {})
+    return _charge(user_id, job_id, "image", 0.0, now, force, allow_tickets, job_cols)
 
 
-def count_video(job, seconds, now=None, **job_cols):
+def count_video(job, seconds, now=None, allow_tickets=True, **job_cols):
     """受け取り完了時に数える（失敗・放置削除で戻せるように job に記録する）。job_cols は同時に書く列（status など）。"""
     if not job.get("user_id"):
         if job_cols:
             db.update_job(job["id"], **job_cols)
         return 0
-    return _charge(job["user_id"], job["id"], "video", round(seconds, 2), now, False, job_cols)
+    return _charge(job["user_id"], job["id"], "video", round(seconds, 2), now, False, allow_tickets, job_cols)
 
 
 def refund_video(job):

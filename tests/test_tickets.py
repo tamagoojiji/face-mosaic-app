@@ -251,9 +251,9 @@ def test_daily_refund_goes_back_to_counted_day(person, clock):
 
 
 def test_trial_boundary(person, clock):
-    u = person(trial_ends_at=clock.t)
+    u = person(trial_ends_at=clock.t + 1)
     assert quota.blocked(u) is None
-    clock.t += 1
+    clock.t += 1  # 期限ちょうどから使えない（年内無料は 1/1 0:00:00）
     assert quota.blocked(u) == "trial_expired"
 
 
@@ -452,9 +452,10 @@ def test_sweep_removes_subscription_not_in_db(st, clock):  # noqa: F811
     assert st.due(cus) == 300
     assert enroll.sweep_orphan_subs() == 1 and st.due(cus) == 0
     assert enroll.sweep_orphan_subs() == 0  # 同じ日は1回
-    clock.t = START - 3600  # 直前にもう1回
-    st.Subscription_create(customer=cus, items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)
-    assert enroll.sweep_orphan_subs() == 1
+    for left in (3600, 1200, 60):  # 直前の2時間は10分ごと
+        clock.t = START - left
+        st.Subscription_create(customer=cus, items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)
+        assert enroll.sweep_orphan_subs() == 1 and enroll.sweep_orphan_subs() == 0
 
 
 # ---------------------------------------------------------------- 解約のあと・退会

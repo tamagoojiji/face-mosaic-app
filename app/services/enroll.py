@@ -103,7 +103,12 @@ def _submit_text(choice, start_at):
 
 
 def checkout_url(user, choice, base):
-    """カード登録（Checkout・setup）。最終確認画面で同意したあとに呼ぶ。"""
+    """カード登録（Checkout・setup）。最終確認画面で同意したあとに呼ぶ。有効なのは最後に開いた画面だけ。"""
+    with billing.LOCK:
+        return _checkout_url(db.get_user(user["id"]), choice, base)
+
+
+def _checkout_url(user, choice, base):
     now = time.time()
     e = _open_enrollment(user, now)
     if e["state"] == "ready":
@@ -115,6 +120,7 @@ def checkout_url(user, choice, base):
         cus = billing._d(stripe.Customer.create(metadata={"user_id": str(user["id"]), "app": "face-mosaic"},
                                                 idempotency_key=f"fm-customer-{user['id']}"))["id"]
         db.update_user(user["id"], stripe_customer_id=cus)
+    billing.close_checkouts(user, "enroll")
     meta = {"kind": "enroll", "user_id": str(user["id"]), "choice": choice}
     s = billing._d(stripe.checkout.Session.create(
         mode="setup", allowed_payment_method_types=["card"], stripe_version=billing.CHECKOUT_API_VERSION, customer=cus, client_reference_id=str(user["id"]), metadata=meta,
@@ -122,6 +128,7 @@ def checkout_url(user, choice, base):
         custom_text={"submit": {"message": _submit_text(choice, e["start_at"])}},
         expires_at=int(max(now + MIN_SESSION_SEC, min(now + 86000, e["start_at"]))),
         success_url=base + "/start?done=1", cancel_url=base + "/start?back=" + choice))
+    db.add_checkout(s["id"], user["id"], "enroll")
     db.audit(user["id"], "enroll.consent", f"user:{user['id']}",
              json.dumps({"choice": choice, "price": price(choice), "start_at": e["start_at"]}))
     return s["url"]
@@ -189,6 +196,10 @@ def on_session_completed(s, completed_at):
         if si.get("status") != "succeeded" or not pm:
             log.warning("enroll: カード登録が完了していません user=%s", uid)
             return
+        if db.checkout_closed(s["id"]):  # 選び直す前・退会前の古い画面で登録した → 後の選択やいまのカードには触らない
+            log.info("enroll: 古い画面のカード登録を反映しませんでした user=%s", uid)
+            stripe.PaymentMethod.detach(pm)
+            return
         if user["status"] != "active" or (completed_at or now) >= e["start_at"] or \
                 e["state"] not in ("need_card", "ready", "canceled"):
             # 退会後・無料期間が終わってからの登録には自動の請求を付けない
@@ -196,9 +207,11 @@ def on_session_completed(s, completed_at):
             discord.alert(f"カード登録を反映しませんでした（退会済み か 期限後）: {discord.who(user)}")
             return
         stripe.Customer.modify(user["stripe_customer_id"], invoice_settings={"default_payment_method": pm})
+        db.update_user(user["id"], forget_card=None)
         _apply_choice(user, e, choice, now)
         db.update_enrollment(user["id"], state="ready", choice=choice, stripe_session_id=s["id"], registered_at=now,
                              canceled_at=None)
+        db.close_checkout(s["id"])
     db.audit(None, "enroll.ready", f"user:{uid}", json.dumps({"choice": choice}))
     discord.usage(f"カード登録: {discord.who(user)} 1/1 から {label(choice)}")
     notify.push_user("enroll", db.get_user(user["id"]), text=(
@@ -243,9 +256,23 @@ def _forget_cards(user):
         pms = billing._d(stripe.PaymentMethod.list(customer=user["stripe_customer_id"], type="card"))
         for pm in pms.get("data") or []:
             stripe.PaymentMethod.detach(pm["id"])
+        db.update_user(user["id"], forget_card=None)
     except stripe.StripeError as err:
         log.warning("enroll カードを外せませんでした user=%s: %s", user["id"], type(err).__name__)
-        discord.alert(f"保存したカードを外せませんでした（請求は起きません）: {discord.who(user)}")
+        if not user.get("forget_card"):  # やり直しのたびには知らせない
+            discord.alert(f"保存したカードを外せませんでした。自動でやり直します（請求は起きません）: {discord.who(user)}")
+        db.update_user(user["id"], forget_card=1)
+
+
+def retry_forget_cards():
+    """外せなかったカードをやり直す。その間に新しく契約した人のカードは残す（申し込みの途中の人は、画面の期限の1日が過ぎてから）。"""
+    for u in db.users_to_forget_card():
+        with billing.LOCK:
+            u = db.get_user(u["id"])
+            if u.get("stripe_subscription_id"):
+                db.update_user(u["id"], forget_card=None)
+            elif billing._api() and not db.open_checkouts(u["id"], "enroll", "sub", since=time.time() - 90000):
+                _forget_cards(u)
 
 
 def cancel(user):
@@ -290,6 +317,8 @@ def on_sub_deleted(user):
 def close(user):
     """退会するとき: 登録を終わらせてカードを外す（購読の解約は withdraw_user がする）。"""
     e = db.enrollment(user["id"])
+    if billing._api():
+        billing.close_checkouts(user, "enroll", "sub", "ticket")  # 開いたままの決済画面から、退会後に払えないように
     if not e or e["state"] != "ready":
         return
     db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
@@ -423,12 +452,13 @@ def send_notices(now=None):
 
 def sweep_orphan_subs(now=None):
     """DB に無い「トライアル中の購読」が Stripe に残っていたら消す（作った直後に落ちた等で、選んでいないものが請求されるのを防ぐ）。
-    1日1回と、無料期間が終わる前の2時間に1回。"""
+    1日1回と、無料期間が終わる前の2時間は10分ごと。"""
     now = time.time() if now is None else now
     todo = [e for e in db.enrollments_in("ready", "canceled") if now < e["start_at"]]
     if not todo:
         return 0
-    mark = quota.day_of(now) + ("-last" if min(e["start_at"] for e in todo) - now < 7200 else "")
+    left = min(e["start_at"] for e in todo) - now
+    mark = quota.day_of(now) + (f"-{int(left // 600)}" if left < 7200 else "")
     if db.get_setting("enroll_sweep_last") == mark or not billing._api():
         return 0
     n = 0

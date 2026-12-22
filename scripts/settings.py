@@ -47,6 +47,11 @@ def bad_value(key, v):
             quota.day_start_ts(v)
         except ValueError:
             return "日付は YYYY-MM-DD で入れてください"
+    if key in ("signup_free_until", "free_period_end"):
+        until = v if key == "signup_free_until" else quota.setting("signup_free_until")
+        end = v if key == "free_period_end" else quota.setting("free_period_end")
+        if until and not until <= end:
+            return f"登録の締切（{until}）は、無料の最終日（{end or '空'}）と同じ日か前にしてください"
     if key == "line_monthly_cap" and not v.isdigit():
         return "0 以上の数字で入れてください"
     if key == "signup_free_rejoin" and v not in ("0", "1"):

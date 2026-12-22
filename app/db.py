@@ -159,6 +159,13 @@ CREATE TABLE IF NOT EXISTS enrollments (   -- 年内無料の人の「1/1 から
   created_at REAL NOT NULL,
   updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS checkout_sessions (   -- 開いた決済画面（Stripe Checkout）。古い画面が後の選択を上書きしないように控える
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,              -- enroll（カード登録）| sub（月額の申し込み）| ticket（チケット購入）
+  open INTEGER NOT NULL DEFAULT 1, -- 0 = 反映した・無効にした
+  created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS billing_events (
   event_id TEXT PRIMARY KEY,       -- Stripe の event.id（Webhook の重複処理よけ）
   type TEXT,
@@ -183,6 +190,7 @@ ADD_COLUMNS = {
     "usage_sec": "REAL",           # 動画: 今月の上限に数えた秒（戻したら 0）
     "usage_month": "TEXT",         # 数えた月・日（戻すときに同じ所へ戻す）
     "usage_day": "TEXT",
+    "ticket_ok": "INTEGER",        # 本人がチケットを使うと選んで送った（運営の確認待ちにした写真で使う）
     "ticket_count": "INTEGER",     # チケットで送ったときの枚数（NULL/0=プランの枠）。戻した後も残す（戻したかは ticket_uses）
     "idle_notified": "INTEGER",    # 放置の再通知（④）を送った
     "queued_at": "REAL",           # 動画: 受け取り完了（解析の順番待ちに入った）
@@ -215,6 +223,7 @@ ADD_USER_COLUMNS = {
     "pending_plan": "TEXT",                                # 次の更新日から変わるプラン（下位変更）
     "pending_hq": "INTEGER",                               # 次の更新日から変わる高画質（外す）
     "tester_until": "REAL",                               # テスターの期限（期限日の翌日 0:00 JST・NULL=期限なし）
+    "forget_card": "INTEGER",                              # 1=保存したカードを Stripe から外せていない（定期処理でやり直す）
     "line_friend": "INTEGER",                              # 公式アカウントの友だち（NULL=未確認・0/1）
 }
 TRIAL_DAYS = 7
@@ -450,12 +459,15 @@ def user_by(col, value):
     return dict(r) if r else None
 
 
-def create_user(**cols):
+def create_user(enroll_start=None, **cols):
+    """enroll_start: 年内無料の対象なら有料が始まる時刻（登録と同時に対象にする）。"""
     cols.setdefault("created_at", time.time())
     keys = ",".join(cols)
     with connect() as con:
         cur = con.execute(f"INSERT INTO users ({keys}) VALUES ({','.join('?' * len(cols))})", list(cols.values()))
         uid = cur.lastrowid
+        if enroll_start:
+            _start_enrollment_in(con, uid, enroll_start)
     return get_user(uid)
 
 
@@ -486,14 +498,52 @@ def enrollment(user_id):
     return dict(r) if r else None
 
 
-def start_enrollment(user_id, start_at):
-    """対象にする: 無料の期限まで上限なし（tester の仕組み）・カード未登録の行を作る。登録し直しでは最初からやり直す。"""
+def _start_enrollment_in(con, user_id, start_at):
     now = time.time()
+    con.execute("INSERT OR REPLACE INTO enrollments (user_id, state, start_at, created_at, updated_at) "
+                "VALUES (?, 'need_card', ?, ?, ?)", (user_id, start_at, now, now))
+    con.execute("UPDATE users SET role='tester', tester_until=?, trial_ends_at=? WHERE id=?",
+                (start_at, start_at, user_id))
+
+
+def start_enrollment(user_id, start_at, **user_cols):
+    """対象にする: 無料の期限まで上限なし（tester の仕組み）・カード未登録の行を作る。登録し直しでは最初からやり直す。
+    user_cols は同時に書く users の列（途中で落ちて片方だけになるのを防ぐ）。"""
     with connect() as con:
-        con.execute("INSERT OR REPLACE INTO enrollments (user_id, state, start_at, created_at, updated_at) "
-                    "VALUES (?, 'need_card', ?, ?, ?)", (user_id, start_at, now, now))
-        con.execute("UPDATE users SET role='tester', tester_until=?, trial_ends_at=? WHERE id=?",
-                    (start_at, start_at, user_id))
+        if user_cols:
+            con.execute(f"UPDATE users SET {','.join(f'{k}=?' for k in user_cols)} WHERE id=?", [*user_cols.values(), user_id])
+        _start_enrollment_in(con, user_id, start_at)
+
+
+# ---------------------------------------------------------------- 開いた決済画面（Checkout）
+
+def add_checkout(session_id, user_id, kind):
+    with connect() as con:
+        con.execute("INSERT OR IGNORE INTO checkout_sessions (id, user_id, kind, created_at) VALUES (?,?,?,?)",
+                    (session_id, user_id, kind, time.time()))
+
+
+def open_checkouts(user_id, *kinds, since=0):
+    with connect() as con:
+        return [r["id"] for r in con.execute(
+            f"SELECT id FROM checkout_sessions WHERE user_id=? AND open=1 AND created_at>=? AND kind IN ({','.join('?' * len(kinds))})",
+            (user_id, since, *kinds))]
+
+
+def checkout_closed(session_id):
+    """無効にした（か反映し終えた）画面か。控えが無い画面（この仕組みの前に開いたもの）は False。"""
+    with connect() as con:
+        return con.execute("SELECT 1 FROM checkout_sessions WHERE id=? AND open=0", (session_id,)).fetchone() is not None
+
+
+def close_checkout(session_id):
+    with connect() as con:
+        con.execute("UPDATE checkout_sessions SET open=0 WHERE id=?", (session_id,))
+
+
+def users_to_forget_card():
+    with connect() as con:
+        return [dict(r) for r in con.execute("SELECT * FROM users WHERE forget_card=1")]
 
 
 def update_enrollment(user_id, **cols):
