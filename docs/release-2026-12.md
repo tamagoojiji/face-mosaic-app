@@ -58,7 +58,7 @@
 | カードを登録した人がいる | **前のコードに戻さない**（新しいプランを知らないので、1/1 に請求された人が使えなくなる）。直して出し直す |
 | 登録だけ止める | `設定 set signup_remaining 0` と `LINE set 4 active 0` |
 | 購入だけ止める | `設定 set billing_start ""` |
-| 1/1 の請求を止める | チケット: `UPDATE enrollments SET state='canceled' WHERE choice='ticket' AND state='ready'`。サブスク: Stripe でトライアル中の契約をキャンセル（両方しないと止まらない） |
+| 1/1 の請求を止める | **12/31 のうちに**行う。チケット: アプリを止め（`docker compose stop face-mosaic-app`）、`UPDATE enrollments SET state='canceled' WHERE choice='ticket' AND state='ready'` → アプリを起動。サブスク: Stripe でトライアル中の契約をキャンセル（両方しないと止まらない）。1/1 を過ぎていたら、`state='charging'` の人は決済が始まっているので SQL で変えず、Stripe の支払いを見て、成立していれば返金する |
 
 DB の控えから戻すのは、DB が壊れたときだけ（控えのあとの登録・購入・送信が消える）。
 
@@ -118,5 +118,5 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
 
 ### 元に戻す
 - 第2段階だけ戻すとき: 第1段階のコードとイメージに戻す（DB はそのまま）。ただし**戻している間はチケットを使えず、1/1 の自動購入も動かない**
-- 1/1 の自動購入だけ止めるとき: `UPDATE enrollments SET state='canceled' WHERE choice='ticket' AND state='ready'`（サブスクの人は Stripe の画面で契約をキャンセルする）
+- 1/1 の自動購入だけ止めるとき: 上の「戻し方」の表の「1/1 の請求を止める」と同じ
 - 手動の購入だけ閉じるとき: `settings.py set billing_start ""`

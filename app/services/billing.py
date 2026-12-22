@@ -225,8 +225,10 @@ def _still_active(user):
 
 
 def _stale(u, s):
-    """無効にした画面か、退会する前に開いた画面か（登録し直しても、前の申し込みは生き返らせない）。"""
-    return db.checkout_closed(s.get("id")) or bool(u["withdrawn_at"] and s.get("created") and s["created"] < u["withdrawn_at"])
+    """無効にした画面か、受け付けられない時に開いた画面か: 退会の前（登録し直しても、前の申し込みは生き返らせない）と、
+    年内無料の人の 1/1 より前（この間は手動の申し込みを受けない。選んだものと二重の請求になる）。"""
+    since = max(u["withdrawn_at"] or 0, (db.enrollment(u["id"]) or {}).get("start_at") or 0)
+    return db.checkout_closed(s.get("id")) or bool(s.get("created") and s["created"] < since)
 
 
 def close_checkouts(user, *kinds, strict=False):
@@ -384,8 +386,8 @@ def retry_cancels():
         discord.alert(f"退会した人の購読を解約できました（やり直し）: #{u['id']}")
 
 
-def cancel_subscription(user):
-    """退会時に呼ぶ。購読を即時解約（返金なし）。"""
+def cancel_subscription(user, must=False):
+    """退会時に呼ぶ。購読を即時解約（返金なし）。must=True は、解約できなければ例外のまま（退会を進めない）。"""
     sub_id = user.get("stripe_subscription_id")
     if not sub_id:
         return None
@@ -393,8 +395,10 @@ def cancel_subscription(user):
         return _skip("cancel", user)
     try:
         _cancel_now(sub_id)
-    except Exception as e:  # 解約できなくても退会は進める（番号を控えて、できるまで定期処理でやり直す）
+    except Exception as e:  # 自動の退会は、解約できなくても進める（番号を控えて、できるまで定期処理でやり直す）
         log.warning("billing 解約失敗 user=%s: %s", user["id"], type(e).__name__)
+        if must:
+            raise
         db.update_user(user["id"], cancel_sub=sub_id)
         discord.alert(f"退会時の購読解約に失敗しました。自動でやり直します: {discord.who(user)} {sub_id}")
         return False
@@ -485,7 +489,7 @@ def _reject_sub(u, sub_id):
     if _api():
         _cancel_now(sub_id)
     db.audit(None, "billing.duplicate_sub_canceled", f"user:{u['id']}", None)
-    discord.alert(f"二重の契約・退会後・無効にした画面からの申し込みを消しました。支払い済みの分を Stripe で返金してください: {discord.who(u)} {sub_id}")
+    discord.alert(f"二重の契約・退会後・無効な画面からの申し込みを消しました。支払い済みの分を Stripe で返金してください: {discord.who(u)} {sub_id}")
 
 
 def _on_checkout(s, _withdraw):

@@ -1403,19 +1403,20 @@ async def api_notify(request: Request):
     return JSONResponse(_me(db.get_user(u["id"])), headers=NO_STORE)
 
 
-def withdraw_user(u, reason, note=None, cancel=True):
-    """退会処理（本人の退会・購読終了の自動退会で共用）。cancel=False は Stripe 側で終わっているとき。"""
+def withdraw_user(u, reason, note=None, cancel=True, must_cancel=False):
+    """退会処理（本人の退会・購読終了の自動退会で共用）。cancel=False は Stripe 側で終わっているとき。
+    must_cancel=True は、購読を解約できなければ何も変えずに例外（退会したのに請求される、を防ぐ）。"""
     with billing.LOCK:
-        _withdraw_user(db.get_user(u["id"]), reason, note, cancel)  # 待っている間に契約が変わっていることがある
+        _withdraw_user(db.get_user(u["id"]), reason, note, cancel, must_cancel)  # 待っている間に契約が変わっていることがある
 
 
-def _withdraw_user(u, reason, note, cancel):
+def _withdraw_user(u, reason, note, cancel, must_cancel):
+    if cancel:
+        billing.cancel_subscription(u, must=must_cancel)
     # status を変える前に送る（退会後は push_user が skip するため）
     notify.push_user("withdrawn", u, text=(
         "更新日になったため退会となりました。" if reason in ("sub_ended", "past_due_expired") else "退会が完了しました。")
         + "保存していた動画・写真は削除しました。ご利用ありがとうございました。")
-    if cancel:
-        billing.cancel_subscription(u)
     enroll.close(u)  # 年内無料の人: 1/1 の自動移行をやめてカードを外す
     gone = db.void_tickets(u["id"])
     if gone:
@@ -1453,7 +1454,10 @@ async def api_withdraw(request: Request):
     reason = b.get("reason")
     if reason not in USER_WITHDRAW_REASONS:
         raise HTTPException(400, "退会の理由を1つ選んでください")
-    withdraw_user(u, reason, str(b.get("note") or "").strip()[:500])
+    try:
+        withdraw_user(u, reason, str(b.get("note") or "").strip()[:500], must_cancel=True)
+    except stripe.StripeError:
+        raise HTTPException(502, "決済サービスにつながらず、契約を止められなかったため、退会はまだ終わっていません。少し待ってもう一度お試しください")
     res = JSONResponse({"ok": True}, headers=NO_STORE)
     res.delete_cookie(config.COOKIE_NAME, path="/")
     res.delete_cookie(config.OWNER_COOKIE, path="/")

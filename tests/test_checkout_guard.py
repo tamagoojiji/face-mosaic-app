@@ -297,6 +297,59 @@ def test_failed_cancel_on_withdraw_is_retried(opened, person, clock, alerts):  #
     assert not opened.subs and db.get_user(u["id"])["cancel_sub"] is None
 
 
+def test_withdraw_waits_for_cancel(st, clock):  # noqa: F811
+    """本人の退会: 契約を止められないうちは退会を終わらせない（退会したのに 1/1 に請求される、を防ぐ）。"""
+    c = signup()
+    register(c, st, "standard", clock)
+    n = len(st.pushed)
+    st.fail.add("Subscription_cancel")
+    r = c.post("/api/me/withdraw", json={"reason": "unused"})
+    u = user(c)
+    assert r.status_code == 502 and u["status"] == "active" and u["stripe_subscription_id"] and u["cancel_sub"] is None
+    assert len(st.pushed) == n and db.enrollment(c.uid)["state"] == "ready"
+    st.fail.clear()
+    assert c.post("/api/me/withdraw", json={"reason": "unused"}).status_code == 200
+    assert not st.subs and user(c)["status"] == "withdrawn"
+
+
+def test_old_subscription_page_during_free_period_is_stopped(opened, clock, alerts):  # noqa: F811
+    """年内無料になる前に開いた月額の画面（控えなし）が 1/1 のあとに届いた → 選んだチケットと二重に請求しない。"""
+    c = signup()
+    register(c, opened, "ticket", clock)
+    old = opened.Session_create(mode="subscription", customer=user(c)["stripe_customer_id"], metadata={"user_id": str(c.uid), "plan": "video_b"},
+                                line_items=[{"price": "price_std"}], allowed_payment_method_types=["card"], stripe_version="x", created=int(clock.t))
+    clock.t = START + 60
+    assert webhook(DONE, opened.finish_sub(old["id"]), clock.t).status_code == 200
+    assert not opened.subs and user(c)["plan"] == "free" and "返金" in alerts[-1]
+
+
+def test_cleanup_finishes_after_second_crash(st, clock):  # noqa: F811
+    """期限後の後始末で、契約を消した直後にまた落ちた → 次の回で DB も元に戻る（契約の無い有料プランが残らない）。"""
+    c = signup()
+    clock.t = jst(2026, 12, 31, 23, 50)
+    obj = st.finish_card(_start(c, st, "standard"))
+    db.update_user(c.uid, plan="standard", sub_status="trialing", stripe_subscription_id="sub_gone")
+    clock.t = START + 60
+    assert webhook(DONE, obj, clock.t).status_code == 200
+    u = user(c)
+    assert u["plan"] == "free" and u["stripe_subscription_id"] is None and quota.blocked(u) == "trial_expired"
+
+
+def test_card_kept_while_stripe_has_subscription(st, clock):  # noqa: F811
+    """契約の通知が1日以上届いていない → Stripe に契約があるので、カードを外さない。"""
+    c = signup()
+    register(c, st, "ticket", clock)
+    cus = user(c)["stripe_customer_id"]
+    st.subs["sub_unseen"] = {"id": "sub_unseen", "customer": cus, "status": "active", "metadata": {}}
+    db.update_user(c.uid, forget_card=1)
+    clock.t += 200000
+    enroll.retry_forget_cards()
+    assert len(st.cards[cus]) == 1
+    del st.subs["sub_unseen"]
+    enroll.retry_forget_cards()
+    assert st.cards[cus] == []
+
+
 def test_nothing_is_spent_after_withdraw(person, clock):  # noqa: F811
     u = person()
     lot(u, 10, clock.t + 86400)

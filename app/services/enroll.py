@@ -164,8 +164,8 @@ def _stop_unchosen(user, e):
         if sid == keep:
             continue
         _stop_sub(sid)
-        if sid == user["stripe_subscription_id"]:
-            db.update_user(user["id"], plan="free", hq=0, **SUB_CLEARED)
+    if keep is None and user["stripe_subscription_id"] and user["sub_status"] == "trialing":  # 前の回に消した直後に落ちた分も
+        db.update_user(user["id"], plan="free", hq=0, **SUB_CLEARED)
     return len(live) - (keep in live), keep in live
 
 
@@ -298,6 +298,11 @@ def retry_forget_cards():
             if u.get("stripe_subscription_id"):
                 db.update_user(u["id"], forget_card=None)
             elif billing._api() and not db.open_checkouts(u["id"], "enroll", "sub", since=time.time() - 90000):
+                try:  # 契約の通知が届いていないだけのことがあるので、外す前に Stripe も見る
+                    if billing._d(stripe.Subscription.list(customer=u["stripe_customer_id"], limit=100)).get("data"):
+                        continue
+                except stripe.StripeError:
+                    continue
                 _forget_cards(u)
 
 
