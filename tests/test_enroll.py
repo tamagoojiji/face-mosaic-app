@@ -44,13 +44,16 @@ class FakeStripe:
     def __init__(self, mp, clock):
         self.clock = clock
         self.subs, self.cards, self.default, self.sessions, self.setups, self.idem = {}, {}, {}, {}, {}, {}
-        self.fail = set()
+        self.fail, self.pis, self.card_result = set(), {}, None  # card_result: 断るときの Stripe のコード
+        self.lost_reply = False  # 決済は成立したのに、応答だけ届かない
         o = lambda d: stripe.StripeObject.construct_from(d, "k")  # noqa: E731
         for cls, name in ((stripe.Customer, "create"), (stripe.Customer, "modify"), (stripe.checkout.Session, "create"),
+                          (stripe.checkout.Session, "expire"), (stripe.checkout.Session, "retrieve"),
                           (stripe.SetupIntent, "retrieve"), (stripe.Subscription, "create"),
                           (stripe.Subscription, "retrieve"), (stripe.Subscription, "modify"),
                           (stripe.Subscription, "cancel"), (stripe.PaymentMethod, "list"),
-                          (stripe.PaymentMethod, "detach")):
+                          (stripe.PaymentMethod, "detach"), (stripe.Customer, "retrieve"), (stripe.Subscription, "list"),
+                          (stripe.PaymentIntent, "create"), (stripe.PaymentIntent, "list"), (stripe.PaymentIntent, "cancel")):
             key = f"{cls.__name__}_{name}"
 
             def call(*a, _k=key, **kw):
@@ -81,7 +84,55 @@ class FakeStripe:
         self.default[cid] = invoice_settings["default_payment_method"]
         return {"id": cid, "object": "customer"}
 
+    def Customer_retrieve(self, cid):
+        return {"id": cid, "object": "customer", "invoice_settings": {"default_payment_method": self.default.get(cid)}}
+
+    def Subscription_list(self, customer, limit):
+        return {"object": "list", "data": [s for s in self.subs.values() if s["customer"] == customer]}
+
+    def PaymentIntent_list(self, customer, limit):
+        return {"object": "list", "data": [p for p in self.pis.values() if p["customer"] == customer]}
+
+    def PaymentIntent_create(self, **kw):
+        assert kw["off_session"] and kw["confirm"] and kw["payment_method"] in self.cards[kw["customer"]]
+        assert kw["automatic_payment_methods"] == {"enabled": True, "allow_redirects": "never"}
+        pi = {"id": self.id("pi"), "object": "payment_intent", "status": "succeeded", "customer": kw["customer"],
+              "amount": kw["amount"], "amount_received": kw["amount"], "metadata": kw["metadata"]}
+        self.pis[pi["id"]] = pi
+        if self.card_result:
+            pi.update(status="requires_payment_method", amount_received=0, last_payment_error={"code": self.card_result})
+            raise stripe.CardError("declined", None, self.card_result)
+        if self.lost_reply:
+            raise stripe.APIConnectionError("応答が届かない")
+        return pi
+
+    def PaymentIntent_cancel(self, pid):
+        self.pis[pid]["status"] = "canceled"
+        return self.pis[pid]
+
+    def charged(self, cid):
+        return sum(p["amount_received"] for p in self.pis.values() if p["customer"] == cid and p["status"] == "succeeded")
+
+    def Session_expire(self, sid):
+        if self.sessions[sid].get("status", "open") != "open":
+            raise stripe.InvalidRequestError("Only Checkout Sessions with a status in [\"open\"] can be expired", "session")
+        self.sessions[sid]["status"] = "expired"
+        return self.sessions[sid]
+
+    def Session_retrieve(self, sid):
+        return self.sessions[sid]
+
     def Session_create(self, **kw):
+        if kw["mode"] == "subscription":
+            assert kw["allowed_payment_method_types"] == ["card"] and kw.pop("stripe_version")
+            s = {"id": self.id("cs"), "object": "checkout.session", "url": "https://checkout.test/x", **kw}
+            self.sessions[s["id"]] = s
+            return s
+        if kw["mode"] == "payment":
+            assert kw["allowed_payment_method_types"] == ["card"] and kw.pop("stripe_version") and "{CHECKOUT_SESSION_ID}" in kw["success_url"]
+            s = {"id": self.id("cs"), "object": "checkout.session", "url": "https://checkout.test/x", **kw}
+            self.sessions[s["id"]] = s
+            return s
         assert kw["mode"] == "setup" and kw["allowed_payment_method_types"] == ["card"]
         assert kw.pop("stripe_version") == "2026-09-30.endive" and "payment_method_types" not in kw
         assert 30 * 60 <= kw["expires_at"] - self.clock.t <= 24 * 3600, "Checkout の期限は30分〜24時間"
@@ -129,10 +180,23 @@ class FakeStripe:
     def finish_card(self, sid):
         """利用者が Checkout でカードを入れ終えた → Webhook の中身。"""
         s = self.sessions[sid]
+        s["status"] = "complete"
         pm, si = self.id("pm"), self.id("seti")
         self.cards[s["customer"]].append(pm)
         self.setups[si] = {"id": si, "object": "setup_intent", "status": "succeeded", "payment_method": pm}
         return dict(s, setup_intent=si, status="complete", payment_status="no_payment_required")
+
+    def finish_sub(self, sid, status="active"):
+        """利用者が月額の Checkout で払い終えた → Webhook の中身。"""
+        s = self.sessions[sid]
+        s["status"] = "complete"
+        cid = s.get("customer") or self.id("cus")
+        self.cards.setdefault(cid, [])
+        sub = {"id": self.id("sub"), "object": "subscription", "customer": cid, "metadata": s["metadata"], "status": status,
+               "current_period_end": self.clock.t + 31 * 86400,
+               "items": {"data": [{"id": self.id("si"), "price": {"id": s["line_items"][0]["price"]}}]}}
+        self.subs[sub["id"]] = sub
+        return dict(s, customer=cid, subscription=sub["id"], payment_status="paid" if status == "active" else "unpaid")
 
     def due(self, cid):
         """1/1 0:00 に Stripe が請求する金額（生きている購読の合計）。"""
@@ -164,6 +228,10 @@ def st(monkeypatch, clock):
     for k in ("signup_free_until", "free_period_end", "signup_free_rejoin"):
         db.set_setting(k, quota.SETTING_DEFAULTS[k])
     db.set_setting("signup_tester_days", "9")  # 本番の値（年内無料が優先されること）
+    with db.connect() as con:  # 前の試験の人を定期処理の対象にしない
+        con.execute("DELETE FROM enrollments")
+        con.execute("DELETE FROM checkout_sessions")
+        con.execute("DELETE FROM settings WHERE key='enroll_sweep_last'")
     fake = FakeStripe(monkeypatch, clock)
     fake.pushed = []
     monkeypatch.setattr(notify, "push_user", lambda kind, u, *a, **kw: fake.pushed.append((kind, kw.get("text"))))
@@ -173,7 +241,7 @@ def st(monkeypatch, clock):
         con.execute("DELETE FROM billing_events")
 
 
-N = [0]
+N = [0 if __name__.startswith("tests.") else 100000]  # ほかの試験から読まれた分と番号を重ねない（DB は共用）
 
 
 def signup(name="x", line=None, onboard=True):
@@ -237,6 +305,7 @@ def test_signup_next_day_is_normal_trial(st, clock):
 def test_signup_window_settings(st, clock):
     assert quota.enroll_window(jst(2026, 12, 25, 23, 59, 59)) == START
     assert quota.enroll_window(jst(2026, 12, 26)) is None
+    assert quota.enroll_window(jst(2026, 12, 23)) == START and quota.enroll_window(jst(2026, 12, 22, 23, 59, 59)) is None
     db.set_setting("signup_free_until", "2026/12/25")  # 書き間違いで無料を広げない
     assert quota.enroll_window() is None
     db.set_setting("signup_free_until", "")
@@ -394,9 +463,8 @@ def test_cancel_charges_nothing_and_stays_free(st, clock, choice):
         webhook("customer.subscription.deleted", s, clock.t)
     u = user(c)
     assert u["status"] == "active" and quota.blocked(u) is None and quota.limits(u)["images"] is None  # 12/31 まで使える
-    clock.t = START
+    clock.t = START  # 1/1 0:00:00 ちょうどから使えない
     assert quota.limits(user(c))["tester"] is False
-    clock.t = START + 1
     assert quota.blocked(user(c)) == "trial_expired"
 
 
@@ -461,15 +529,22 @@ def test_card_finished_after_start_is_not_charged(st, clock):
     assert quota.blocked(u) == "trial_expired"
 
 
-def test_card_done_before_midnight_but_webhook_late(st, clock):
-    """12/31 のうちに登録を終え、通知だけ 1/1 に届いた → 選んだとおり始まる（無料期間なしの購読）。"""
+@pytest.mark.parametrize("crashed", [False, True])
+def test_card_done_before_midnight_but_webhook_late(st, clock, crashed):
+    """12/31 のうちに登録を終え、通知だけ 1/1 に届いた → 取りやめる機会が無かったので請求しない。
+    crashed: 12/31 に購読を作った直後に落ちていた → それも消す。"""
     c = signup()
     clock.t = jst(2026, 12, 31, 23, 59)
     c.post("/api/enroll/checkout", json={"choice": "standard"})
     obj, done = st.finish_card(list(st.sessions)[-1]), clock.t
+    if crashed:
+        st.default[obj["customer"]] = st.cards[obj["customer"]][-1]
+        st.Subscription_create(customer=obj["customer"], items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)
     clock.t = START + 30
     assert webhook("checkout.session.completed", obj, done).status_code == 200
-    assert user(c)["sub_status"] == "active" and len(st.subs) == 1
+    u = user(c)
+    assert u["sub_status"] is None and not st.subs and st.cards[u["stripe_customer_id"]] == []
+    assert "請求もありません" in st.pushed[-1][1] and quota.blocked(u) == "trial_expired"
 
 
 def test_moves_to_plan_on_new_year(st, clock):
@@ -519,6 +594,9 @@ def test_enrolled_user_cannot_checkout_again(st, clock):
     register(c, st, "standard", clock)
     db.set_setting("billing_start", "2026-12-01")
     assert c.post("/api/billing/checkout", json={"plan": "premium"}).status_code == 400
+    assert c.post("/api/billing/tickets").status_code == 400
+    c.post("/api/enroll/cancel")
+    assert c.post("/api/billing/checkout", json={"plan": "premium"}).status_code == 400  # 取りやめた人も 1/1 までは /start だけ
     assert c.post("/api/billing/cancel").status_code == 400  # 期末解約（自動退会）ではなく、取りやめを使う
     db.set_setting("billing_start", "")
 

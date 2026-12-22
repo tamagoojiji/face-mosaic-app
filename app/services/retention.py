@@ -95,8 +95,8 @@ def cleanup_expired(now=None):
     now = now or time.time()
     n_all = n_src = n_out = 0
     for j in db.expired_jobs(now):  # 完成前の期限（送信途中・選択の放置・失敗）
-        if j["kind"] == "video" and j["status"] in ("awaiting_pick", "awaiting_review"):
-            quota.refund_video(j)  # 放置で削除した分は戻す
+        if j["kind"] == "video":
+            quota.refund_video(j)  # 放置で削除した分は戻す（失敗した分も、戻す前に worker が落ちていればここで戻す。戻すのは1回だけ）
         delete_all(j)
         n_all += 1
     for j in db.src_expired_jobs(now):  # 完成後: 元データだけ先に消す（選び直しはここまで）

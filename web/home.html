@@ -65,6 +65,11 @@
   <h1>動画と写真の顔にモザイクをかける</h1>
   <p class="lead">送ると顔を自動で見つけます。残したい人だけタップして、ほかの顔を隠せます。</p>
   <p class="ok" id="paid" role="status" hidden></p>
+  <section class="friend" id="notice" aria-labelledby="ntch" style="margin:0 0 var(--s4)" hidden>
+    <h2 id="ntch"></h2>
+    <p id="ntcd"></p>
+    <a class="btn btn-sec" id="ntcb" href="/start"></a>
+  </section>
   <section class="stop" id="stop" aria-labelledby="stoph" hidden>
     <h2 id="stoph"></h2>
     <p id="stopd"></p>
@@ -89,6 +94,8 @@
       <div><div class="k">動画</div><div class="v" id="qv">—</div><div class="s" id="qvs"></div></div>
       <div><div class="k">写真</div><div class="v" id="qi">—</div><div class="s" id="qis"></div></div>
     </div>
+    <p class="qhq" id="qtk" hidden></p>
+    <p class="qhq" id="qcap" hidden></p>
     <p class="qhq" id="qhq" hidden>高画質オプション: ON（元の解像度と fps で書き出します）</p>
     <p class="qhq" id="qnext" hidden></p>
     <a class="qlink" id="qlink" href="/plans">プランとチケットを見る</a>
@@ -112,9 +119,16 @@ function showBlocked(m) {
   const $ = id => document.getElementById(id);
   $('sends').hidden = true;
   document.querySelector('#empty span').hidden = true;  // 送るボタンが無いので「上から送って」は出さない
+  const e = m.enroll || {}, tk = m.tickets;
+  if (m.blocked === 'trial_expired' && e.choice === 'ticket' && ['ready', 'charging'].includes(e.state)) {  // 1/1 の自動購入を待っている数分
+    $('stoph').textContent = 'チケットを用意しています';
+    $('stopd').textContent = 'お支払いを確かめて、チケット10枚を付けています。数分たったら、この画面を開き直してください。';
+    $('stop').hidden = false; return;
+  }
   if (m.blocked === 'trial_expired') {
-    $('stoph').textContent = 'お試し期間が終わりました';
-    $('stopd').textContent = 'プランかチケットを選ぶと続けて使えます。新しい送信と書き出しはできません。完成したものは保存期限まで保存できます。';
+    $('stoph').textContent = e.state === 'charge_failed' && !tk.had ? 'チケットのお支払いができませんでした' : tk.had ? '使えるチケットがありません' : e.start_at ? '無料で使える期間が終わりました' : 'お試し期間が終わりました';
+    $('stopd').textContent = (e.state === 'charge_failed' && !tk.had ? '請求はしていません。自動でもう一度請求することもありません。' : '') + 'プランかチケットを選ぶと続けて使えます。'
+      + (tk.had ? 'チケットで送った分は、このまま書き出しまで進められます。' : '新しい送信と書き出しはできません。') + '完成したものは保存期限まで保存できます。';
     $('stopplan').hidden = false;
   } else {
     $('stoph').textContent = 'お支払いの確認ができていません';
@@ -145,32 +159,54 @@ function showFriend(m) {
 api('/api/me').then(m => {
   const r = m.remaining, $ = id => document.getElementById(id);
   showFriend(m);
+  const jd = ts => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric' }).format(new Date(ts * 1000));
+  if (m.enroll && m.enroll.notice) {  // 1/1 の請求の事前の知らせ（12/28〜12/31）
+    const e = m.enroll, t = e.choice === 'ticket';
+    $('ntch').textContent = jd(e.start_at) + 'に ' + e.price + '円を請求します';
+    $('ntcd').textContent = e.choice_label + (t ? 'を1回だけ自動で買います。' : 'が始まり、以後は毎月1日に自動で更新します。') + 'やめるときは ' + jd(e.free_last) + 'までに取りやめてください。1円も請求しません。';
+    $('ntcb').textContent = '内容を確かめる・取りやめる'; $('notice').hidden = false;
+  }
+  if (m.line_capped) { $('qcap').textContent = '今月の LINE のお知らせは上限（' + m.line_cap + '通）になりました。できあがりは下の一覧で確かめてください（来月1日に戻ります）'; $('qcap').hidden = false; }
   if (m.blocked) { showBlocked(m); return; }
-  if (m.trial_days_left !== null) { $('qtrial').textContent = 'お試し あと' + m.trial_days_left + '日'; $('qtrial').hidden = false; }
+  if (m.trial_days_left !== null && !m.ticket_only) { $('qtrial').textContent = 'お試し あと' + m.trial_days_left + '日'; $('qtrial').hidden = false; }
   $('qpl').textContent = m.plan_label + 'プラン';
   // 契約の状態（DESIGN 2節）: 契約中＝次の更新日／解約処理中＝使える期限。決済失敗は上の停止表示
-  const md = ts => { const t = new Date(ts * 1000); return (t.getMonth() + 1) + '月' + t.getDate() + '日'; };
+  const md = jd;
   if (m.sub_status === 'active' && m.current_period_end) { $('qsub').textContent = '次の更新日 ' + md(m.current_period_end); $('qsub').hidden = false; }
   else if (m.sub_status === 'canceling') {
-    $('qsub').textContent = m.current_period_end ? '解約処理中（' + md(m.current_period_end) + 'まで使えます）' : '解約処理中';
+    $('qsub').textContent = m.period_last ? '解約処理中（' + md(m.period_last) + 'まで使えます）' : '解約処理中';
     $('qsub').classList.add('cancel'); $('qsub').hidden = false;
   }
   if (m.campaign) { const c = document.createElement('span'); c.className = 'camp'; c.textContent = 'リリース記念で増量中'; $('qpl').append(' ', c); }
   const en = m.enroll && m.enroll.editable ? m.enroll : null;  // 年内無料の人
   if (en) {
-    const jd = ts => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric' }).format(new Date(ts * 1000));
     $('qpl').textContent = jd(en.free_last) + 'まで無料';
     $('qsub').textContent = en.state === 'ready' ? jd(en.start_at) + 'から ' + en.choice_label + '（' + (en.choice === 'ticket' ? '' : '月') + en.price + '円）に自動で移ります'
       : jd(en.start_at) + 'からの自動の請求は取りやめ済みです';
     $('qsub').hidden = false;
     $('qlink').href = '/start'; $('qlink').textContent = en.state === 'ready' ? '内容を確かめる・変える・取りやめる' : '1月からの使い方を選び直す';
   } else if (m.tester) { const c = document.createElement('span'); c.className = 'camp'; c.textContent = m.tester_until ? 'テスター（' + md(m.tester_until - 1) + 'まで・枚数と本数の上限なし）' : 'テスター（枚数・本数の上限なし）'; $('qpl').append(' ', c); }
-  if (!m.video_allowed) { $('qv').textContent = 'なし'; $('qvs').textContent = 'プランを変えると送れます'; }
+  if (!m.video_allowed) { $('qv').textContent = 'なし'; $('qvs').textContent = m.tickets.balance >= 3 ? 'チケットで送れます（1本に3枚）' : 'プランを変えるかチケットで送れます'; }
   else if (r.video_count !== null) { $('qv').textContent = 'あと' + r.video_count + '本'; $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
   else if (r.video_sec !== null) { $('qv').textContent = 'あと' + mmss(r.video_sec); $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
   else { $('qv').textContent = '上限なし'; $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
   $('qi').textContent = r.images === null ? '上限なし' : 'あと' + r.images + '枚';
   $('qis').textContent = m.limits.images === null ? '' : '月' + m.limits.images + '枚まで';
+  if (r.day) {  // プレミアム: 月の上限なし・1日の上限
+    $('qh').firstChild.textContent = '今日の残り ';
+    $('qv').textContent = 'あと' + r.day.videos + '本'; $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで・合計あと' + limitLen(Math.round(r.day.video_sec));
+    $('qi').textContent = 'あと' + r.day.images + '枚'; $('qis').textContent = '0:00 に戻ります';
+  }
+  const tk = m.tickets, lot = tk.lots[0];
+  if (m.ticket_only) {  // チケットだけの人
+    $('qh').firstChild.textContent = 'チケットの残り '; $('qpl').textContent = tk.balance + '枚';
+    $('qv').textContent = 'あと' + Math.floor(tk.balance / 3) + '本'; $('qvs').textContent = '1本に3枚・3分まで';
+    $('qi').textContent = 'あと' + tk.balance + '枚'; $('qis').textContent = '1枚に1枚';
+  }
+  if (lot) {
+    $('qtk').textContent = (m.ticket_only ? '' : 'チケット 残り' + tk.balance + '枚。') + (tk.lots.length > 1 ? 'うち' + lot.remaining + '枚は' : '期限は') + jd(lot.last_day) + 'まで' + (m.ticket_only ? '' : '（枠を使い切ったあとに使います）');
+    $('qtk').hidden = false;
+  }
   $('keepnote').textContent = '元の動画・写真は完成から' + m.source_hours + '時間、完成したものは' + m.output_days + '日で自動で消えます。';
   $('qhq').hidden = !m.hq;
   $('quota').hidden = false;

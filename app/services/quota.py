@@ -1,4 +1,6 @@
-"""プランと月の上限（DESIGN 2節 料金プラン表）。リリース記念は settings の campaign_* で切り替える。
+"""プランと上限・チケット（DESIGN 2節 料金）。リリース記念は settings の campaign_* で切り替える。
+使う順番は「お試し・サブスクの枠 → 足りなければチケット」。数えるのは受け取り完了時で、枠の判定と記録は1つの
+トランザクションで行う（同時に送っても二重に使わない・マイナスにならない）。
 role=tester は枚数・本数の月上限なし・お試し期限なし（1本の長さ・容量はプランのまま）。tester_until を過ぎたら通常扱い。"""
 
 import datetime
@@ -33,6 +35,7 @@ PAID = LEGACY + SALE
 # チケット（買い切り）。有効期限の日数はここだけで変える（規約・説明書の表示は main._render がこの値を差し込む）。
 # 180日を超えると資金決済法の前払式支払手段にあたるおそれがあるので、延ばすときは先に確認する
 TICKET_VALID_DAYS = 90
+TICKET_VIDEO_LEN = 180  # チケットで送る動画の1本の長さ（どのプランも同じ3分）
 TICKET = {"count": 10, "price": 200, "days": TICKET_VALID_DAYS, "image": 1, "video": 3}
 # 年内無料の人が登録のときに選ぶもの（1/1 から自動で移る先）
 ENROLL_CHOICES = SALE + ("ticket",)
@@ -56,6 +59,7 @@ SETTING_DEFAULTS = {"launch_price_until": "",  # リリース記念価格の申�
                     "signup_free_until": "2026-12-25", "free_period_end": "2026-12-31",
                     "signup_free_rejoin": "1",  # 退会した人の登録し直しも年内無料に含める 1=含める / 0=含めない
                     "billing_start": "",  # 手動の購入・新規の申し込みを受け付け始める日（日本時間 0:00・空=受け付けない）
+                    "line_monthly_cap": "30",  # LINE 通知の1人あたり月の上限（契約の大事な通知は対象外）
                     "notify_done": "1"}  # 完成（できました）の LINE 通知 1=送る / 0=送らない
 
 
@@ -113,7 +117,7 @@ def enroll_window(now=None):
     if not until or not end:
         return None
     try:
-        if now >= day_start_ts(until, 1):
+        if not day_start_ts(ENROLL_FROM) <= now < day_start_ts(until, 1):
             return None
         start = day_start_ts(end, 1)
     except ValueError:  # 書き間違いで無料を広げない
@@ -130,6 +134,18 @@ def billing_open(now=None):
         return False
 
 
+def day_of(ts=None):
+    """1日の上限に使う日付（日本時間）。"""
+    return datetime.datetime.fromtimestamp(time.time() if ts is None else ts, JST).date().isoformat()
+
+
+def line_cap():
+    try:
+        return max(0, int(setting("line_monthly_cap")))
+    except (TypeError, ValueError):
+        return int(SETTING_DEFAULTS["line_monthly_cap"])
+
+
 def ticket_expiry(now=None):
     """付いた日から TICKET_VALID_DAYS 日後の日の終わり（翌日 0:00 JST）。"""
     d = datetime.datetime.fromtimestamp(time.time() if now is None else now, JST).date()
@@ -142,7 +158,7 @@ def default_style():
 
 
 def month_of(ts=None):
-    return time.strftime("%Y-%m", time.localtime(ts if ts is not None else time.time()))
+    return day_of(ts)[:7]  # 日本時間
 
 
 def campaign_active(today=None):
@@ -221,21 +237,31 @@ def limits(user):
     return p
 
 
-def status(user):
-    """プラン・今月の使用量・残り（画面と API 用）。"""
-    lim = limits(user)
-    u = db.get_usage(user["id"], month_of())
+def _remaining(lim, u, day):
     rem = {"images": None if lim["images"] is None else max(0, lim["images"] - u["image_count"]),
-           "video_sec": None, "video_count": None}
+           "video_sec": None, "video_count": None, "day": None}
     if lim["video_allowed"]:
         if lim["video_sec_month"]:
             rem["video_sec"] = max(0.0, lim["video_sec_month"] - u["video_seconds_used"])
         if lim["video_count_month"]:
             rem["video_count"] = max(0, lim["video_count_month"] - u["video_count"])
-    return {"limits": lim, "usage": u, "remaining": rem}
+    if lim.get("daily"):
+        dl = lim["daily"]
+        rem["day"] = {"images": max(0, dl["images"] - day["image_count"]),
+                      "videos": max(0, dl["videos"] - day["video_count"]),
+                      "video_sec": max(0.0, dl["video_sec"] - day["video_seconds_used"])}
+    return rem
 
 
-BLOCKED_MSG = {"trial_expired": "お試し期間が終わりました。プランを選ぶと続けて使えます",
+def status(user, now=None):
+    """プラン・今月（と今日）の使用量・残り（画面と API 用）。"""
+    lim = limits(user)
+    u = db.get_usage(user["id"], month_of(now))
+    day = db.get_daily(user["id"], day_of(now))
+    return {"limits": lim, "usage": u, "usage_day": day, "remaining": _remaining(lim, u, day)}
+
+
+BLOCKED_MSG = {"trial_expired": "お試し期間が終わりました。プランかチケットを選ぶと続けて使えます",
                "past_due": "お支払いの確認ができていません。支払い方法を更新してください",
                "card_required": "使い方を選んでカードを登録すると使えます。ホームを開くと続きから進めます"}
 
@@ -248,69 +274,199 @@ def needs_card(user, now=None):
     return bool(e) and e["state"] == "need_card" and (time.time() if now is None else now) < e["start_at"]
 
 
+def trial_over(user, now=None):
+    """無料で使える期間が終わっているか（プランの枠が無い。チケットがあれば使える）。"""
+    if user.get("role") == "admin":
+        return False
+    now = time.time() if now is None else now
+    t = user.get("trial_ends_at")
+    return (user.get("plan") or "free") == "free" and bool(user.get("line_user_id")) and t is not None \
+        and t <= now and not is_tester(user, now)
+
+
 def blocked(user, now=None):
-    """利用停止の理由: "trial_expired"（お試し期限切れ）| "past_due"（決済失敗の猶予中）| "card_required"（カード未登録）| None。"""
+    """利用停止の理由: "trial_expired"（お試し期限切れで使えるチケットも無い）| "past_due"（決済失敗の猶予中）|
+    "card_required"（年内無料でカード未登録）| None。"""
     if user.get("role") == "admin":
         return None
     if user.get("sub_status") == "past_due":
         return "past_due"
     if needs_card(user, now):
         return "card_required"
-    t = user.get("trial_ends_at")
-    if (user.get("plan") or "free") == "free" and user.get("line_user_id") and t is not None \
-            and t < (now or time.time()) and not is_tester(user, now):
+    if trial_over(user, now) and db.ticket_balance(user.get("id"), now) <= 0:
         return "trial_expired"
     return None
 
 
-def check_video(user, duration):
-    """送ってよければ None、だめなら理由の文。"""
+def job_blocked(user, job):
+    """選び直し・書き出しを止める理由。チケットで送った分は、使い切ったあとも最後まで進められる。"""
     b = blocked(user)
-    if b:
-        return BLOCKED_MSG[b]
-    st = status(user)
-    lim, rem = st["limits"], st["remaining"]
+    return None if b == "trial_expired" and (job or {}).get("ticket_count") else b
+
+
+def _image_reason(lim, rem):
+    if rem["images"] is not None and rem["images"] <= 0:
+        return f"今月の写真は {lim['images']} 枚まで送れます。今月の分はもう使いきりました"
+    if rem["day"] and rem["day"]["images"] <= 0:
+        return f"写真は1日 {lim['daily']['images']} 枚まで送れます。今日の分はもう使いきりました（0:00 に戻ります）"
+    return None
+
+
+def _video_reason(lim, rem, duration):
     if not lim["video_allowed"]:
         if lim["plan"] == "image":
             return "画像のみプランでは動画は送れません"
         return f"無料プランでは動画は送れません（写真は月{lim['images']}枚まで）"
-    if duration > lim["video_len"] + 0.5:
-        return f"この動画は {fmt_sec(duration)} です。{lim['label']}プランは1本{fmt_sec(lim['video_len'])}までです"
     if rem["video_count"] is not None and rem["video_count"] <= 0:
         return f"今月の動画は {lim['video_count_month']} 本まで送れます。今月の分はもう使いきりました"
     if rem["video_sec"] is not None and duration > rem["video_sec"] + 0.5:
         return f"今月の動画の残りは {fmt_sec(rem['video_sec'])} です（この動画は {fmt_sec(duration)}）"
+    if rem["day"]:
+        if rem["day"]["videos"] <= 0:
+            return f"動画は1日 {lim['daily']['videos']} 本まで送れます。今日の分はもう使いきりました（0:00 に戻ります）"
+        if rem["day"]["video_sec"] <= 0:
+            return f"動画は1日 合計{fmt_sec(lim['daily']['video_sec'])}まで送れます。今日の分はもう使いきりました（0:00 に戻ります）"
+        if duration > rem["day"]["video_sec"] + 0.5:
+            return (f"今日の動画の残りは {fmt_sec(rem['day']['video_sec'])} です（この動画は {fmt_sec(duration)}。"
+                    "0:00 に戻ります）")
     return None
+
+
+def max_video_sec(lim):
+    """1本の長さの上限。プランに動画の枠が無い人は、チケットで送れる長さ。"""
+    return lim["video_len"] if lim["video_allowed"] else min(TICKET_VIDEO_LEN, config.MAX_VIDEO_SEC)
+
+
+def _decide(user, kind, duration, u, day, balance, now):
+    """枠で送るか、チケットで送るか、送れないか。{"msg": 送れない理由 or None, "tickets": 使う枚数（0=枠）}"""
+    if user.get("sub_status") == "past_due" and user.get("role") != "admin":
+        return {"msg": BLOCKED_MSG["past_due"], "tickets": 0}
+    if needs_card(user, now):
+        return {"msg": BLOCKED_MSG["card_required"], "tickets": 0}
+    lim = limits(user)
+    if kind == "video":
+        length = max_video_sec(lim)
+        if duration > length + 0.5 and (lim["video_allowed"] or balance >= TICKET["video"]):
+            who = "" if trial_over(user, now) or not lim["video_allowed"] else f"{lim['label']}プランは"
+            return {"msg": f"この動画は {fmt_sec(duration)} です。{who}1本{fmt_sec(length)}までです", "tickets": 0}
+    if trial_over(user, now):
+        msg = BLOCKED_MSG["trial_expired"]
+    else:
+        rem = _remaining(lim, u, day)
+        msg = _image_reason(lim, rem) if kind == "image" else _video_reason(lim, rem, duration)
+    if not msg:
+        return {"msg": None, "tickets": 0}
+    need = TICKET[kind]
+    if balance >= need:
+        return {"msg": None, "tickets": need}
+    if balance > 0:
+        msg += f"。チケットは残り {balance} 枚です（動画1本に {need} 枚要ります）"
+    return {"msg": msg, "tickets": 0}
+
+
+def quote(user, kind, duration=0.0, now=None):
+    """いま送ったらどうなるか（送る前の画面と、受け取る前の確認用。記録はしない）。"""
+    now = time.time() if now is None else now
+    balance = db.ticket_balance(user["id"], now)
+    d = _decide(user, kind, duration, db.get_usage(user["id"], month_of(now)), db.get_daily(user["id"], day_of(now)),
+                balance, now)
+    return dict(d, balance=balance)
+
+
+def plan_video_sec(user, now=None):
+    """枠だけで送れる動画の長さの上限（秒）。None=長さの残りの制限なし・0=枠では送れない。"""
+    now = time.time() if now is None else now
+    st = status(user, now)
+    if trial_over(user, now) or _video_reason(st["limits"], st["remaining"], 0):
+        return 0
+    lefts = [v for v in (st["remaining"]["video_sec"], (st["remaining"]["day"] or {}).get("video_sec")) if v is not None]
+    return min(lefts) if lefts else None
+
+
+def check_video(user, duration):
+    """送ってよければ None、だめなら理由の文。"""
+    return quote(user, "video", duration)["msg"]
 
 
 def check_image(user):
-    b = blocked(user)
-    if b:
-        return BLOCKED_MSG[b]
-    st = status(user)
-    if st["remaining"]["images"] is not None and st["remaining"]["images"] <= 0:
-        return f"今月の写真は {st['limits']['images']} 枚まで送れます。今月の分はもう使いきりました"
-    return None
+    return quote(user, "image")["msg"]
 
 
-def count_image(user_id):
-    db.add_usage(user_id, month_of(), images=1)
+class OverQuota(Exception):
+    """受け取りの直前に枠とチケットが無くなった（同時に送った等）。"""
 
 
-def count_video(job, seconds):
-    """受け取り完了時に数える（job.usage_sec に記録して、失敗・放置削除で戻せるようにする）。"""
+class NeedTickets(OverQuota):
+    """枠が無くチケットなら送れるが、本人がまだチケットを使うと選んでいない（黙って使わない）。"""
+
+
+def need_tickets_msg(n):
+    return f"ほかに送った分で枠を使い切りました。続けるにはチケットを{n}枚使います"
+
+
+def _charge(user_id, job_id, kind, seconds, now, force, allow_tickets, job_cols):
+    """枠かチケットを1件ぶん使い、jobs に記録する。判定から記録まで1つのトランザクション（書き込みロックを先に取る）。"""
+    now = time.time() if now is None else now
+    month, day = month_of(now), day_of(now)
+    with db.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        user = dict(con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        if user["status"] != "active":  # 送っている間に退会・停止した
+            raise OverQuota("いまは送れません。ログインし直してください")
+        d = _decide(user, kind, seconds, db.usage_in(con, user_id, month), db.daily_in(con, user_id, day),
+                    db.ticket_balance_in(con, user_id, now), now)
+        if d["msg"] and not force:
+            raise OverQuota(d["msg"])
+        if d["tickets"] and not allow_tickets:
+            if not force:
+                raise NeedTickets(need_tickets_msg(d["tickets"]))
+            d["tickets"] = 0
+        cols = dict(job_cols, usage_month=month, usage_day=day, ticket_count=d["tickets"] or None)
+        if d["tickets"]:
+            if not db.use_tickets_in(con, user_id, job_id, d["tickets"], now):
+                raise OverQuota(BLOCKED_MSG["trial_expired"])
+            cols["usage_sec"] = 0
+        elif kind == "video":
+            db.add_usage_in(con, user_id, month, day, seconds=seconds, videos=1)
+            cols["usage_sec"] = seconds
+        else:
+            db.add_usage_in(con, user_id, month, day, images=1)
+        cols["updated_at"] = now
+        con.execute(f"UPDATE jobs SET {','.join(f'{k}=?' for k in cols)} WHERE id=?", [*cols.values(), job_id])
+    return d["tickets"]
+
+
+def count_image(user_id, job_id, force=False, now=None, allow_tickets=True, **job_cols):
+    """写真を1枚数える（枠 → チケット）。使ったチケットの枚数を返す。無ければ OverQuota。
+    force=True は運営の確認を通した分（枠が無くても通す）。"""
+    return _charge(user_id, job_id, "image", 0.0, now, force, allow_tickets, job_cols)
+
+
+def count_video(job, seconds, now=None, allow_tickets=True, **job_cols):
+    """受け取り完了時に数える（失敗・放置削除で戻せるように job に記録する）。job_cols は同時に書く列（status など）。"""
     if not job.get("user_id"):
-        return
-    seconds = round(seconds, 2)
-    db.add_usage(job["user_id"], month_of(job["created_at"]), seconds=seconds, videos=1)
-    db.update_job(job["id"], usage_sec=seconds)
+        if job_cols:
+            db.update_job(job["id"], **job_cols)
+        return 0
+    return _charge(job["user_id"], job["id"], "video", round(seconds, 2), now, False, allow_tickets, job_cols)
 
 
 def refund_video(job):
-    """処理できなかった・放置で削除した動画の分を戻す（1回だけ）。"""
-    sec = job.get("usage_sec") or 0
-    if not job.get("user_id") or sec <= 0:
-        return False
-    db.add_usage(job["user_id"], month_of(job["created_at"]), seconds=-sec, videos=-1)
-    db.update_job(job["id"], usage_sec=0)
-    return True
+    """処理できなかった・放置で削除した動画の分を戻す（1回だけ）。戻した内容の文（戻すものが無ければ ""）を返す。"""
+    if not job.get("user_id"):
+        return ""
+    with db.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        r = con.execute("SELECT usage_sec, usage_month, usage_day, created_at FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        if not r:
+            return ""
+        n = db.refund_tickets_in(con, job["id"], time.time())
+        if n:
+            return f"使ったチケット{n}枚は戻しました。"
+        sec = r["usage_sec"] or 0
+        if sec <= 0:
+            return ""
+        db.add_usage_in(con, job["user_id"], r["usage_month"] or month_of(r["created_at"]), r["usage_day"],
+                        seconds=-sec, videos=-1)
+        con.execute("UPDATE jobs SET usage_sec=0 WHERE id=?", (job["id"],))
+    return "消費した分数は戻しました。"

@@ -138,12 +138,13 @@ def approve(j):
         d = job_dir(j["id"])
         raw, src = os.path.join(d, "hold.bin"), os.path.join(d, "src.jpg")
         r = photo.prepare(raw, src, os.path.join(d, "view.jpg"), check=False)
-        os.remove(raw)
         with open(os.path.join(d, "faces.json"), "w", encoding="utf-8") as f:
             json.dump(r["faces"], f)
-        db.update_job(j["id"], status="awaiting_pick", nsfw_ok=1, src_path=src, width=r["width"], height=r["height"],
-                      expires_at=time.time() + quota.source_hours() * 3600)
-        quota.count_image(j["user_id"])
+        # 数えるのと選択待ちにするのを同時に書く。止めたのは運営側の確認なので、枠が無くなっていても通す
+        quota.count_image(j["user_id"], j["id"], force=True, allow_tickets=bool(j.get("ticket_ok")), status="awaiting_pick",
+                          nsfw_ok=1, src_path=src, width=r["width"], height=r["height"],
+                          expires_at=time.time() + quota.source_hours() * 3600)
+        os.remove(raw)
         notify.push("ready", db.get_job(j["id"]))
     log.info("review: ⭕ 続行 job=%s", j["id"])
     _close(j, f"{OK} 続行しました")

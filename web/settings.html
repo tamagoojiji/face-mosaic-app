@@ -29,6 +29,7 @@
     <div class="row"><span>表示名</span><span class="v" id="name">—</span></div>
     <div class="row"><span>プラン</span><span class="v" id="plan">—</span></div>
     <div class="row"><span>契約</span><span class="v" id="sub">—</span></div>
+    <div class="row" id="tkrow" hidden><span>チケット</span><span class="v" id="tkv"></span></div>
     <div class="row" id="hqrow" hidden><span>高画質オプション</span><span class="v" id="hqv"></span></div>
     <a class="btn btn-sec" id="toplans" href="/plans" style="margin-top:var(--s3)">プランとチケットを見る</a>
   </section>
@@ -78,7 +79,7 @@
 <script src="/static/common.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const md = ts => { const t = new Date(ts * 1000); return (t.getMonth() + 1) + '月' + t.getDate() + '日'; };
+const md = ts => jd(ts);
 const jd = ts => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric' }).format(new Date(ts * 1000));
 function showEnroll(m) {  // 年内無料の人: 1/1 からの使い方の変更・取りやめへの入口
   const e = m.enroll && m.enroll.editable ? m.enroll : null;
@@ -95,8 +96,9 @@ function subText(m) {
   const end = m.current_period_end ? md(m.current_period_end) : '';
   if (m.enroll && m.enroll.editable) return m.enroll.needs_card ? 'カードの登録待ち' : jd(m.enroll.free_last) + 'まで無料';
   if (m.sub_status === 'active') return end ? '次の更新日 ' + end : '契約中';
-  if (m.sub_status === 'canceling') return end ? '解約処理中（' + end + 'まで使えます）' : '解約処理中';
+  if (m.sub_status === 'canceling') return m.period_last ? '解約処理中（' + md(m.period_last) + 'まで使えます）' : '解約処理中';
   if (m.sub_status === 'past_due') return 'お支払いの確認ができていません';
+  if (m.ticket_only) return '月額の契約なし';
   if (m.trial_days_left !== null) return m.trial_expired ? 'お試し期間終了' : 'お試し（あと' + m.trial_days_left + '日）';
   return '—';
 }
@@ -107,6 +109,9 @@ function show(m) {
   $('plan').textContent = m.plan_label;
   $('sub').textContent = subText(m);
   showEnroll(m);
+  const lot = m.tickets.lots[0];
+  $('tkrow').hidden = !m.tickets.had;
+  $('tkv').textContent = '残り' + m.tickets.balance + '枚' + (lot ? '（' + (m.tickets.lots.length > 1 ? lot.remaining + '枚は' : '') + jd(lot.last_day) + 'まで）' : '');
   const enReady = !!(m.enroll && m.enroll.editable && m.enroll.state === 'ready');  // カードを登録済み（チケットを選んだ人も）
   const hasSub = enReady || ['active', 'canceling', 'past_due'].includes(m.sub_status);
   if (m.stripe_ready) {
@@ -136,14 +141,16 @@ $('pay').addEventListener('click', async () => {
 });
 $('cancel').addEventListener('click', async () => {
   $('payerr').hidden = $('cancelok').hidden = true;
-  const day = me && me.current_period_end ? md(me.current_period_end) : '次の更新日';
-  if (!confirm('解約すると、次の更新日（' + day + '）までは今のまま使えます。更新日に自動で退会となり、保存している動画・写真も消えます。返金はありません。解約後に無料プランへは戻れません。解約しますか？')) return;
+  const last = me && me.period_last ? md(me.period_last) : '次の更新日の前日', tk = me ? me.tickets.balance : 0;
+  if (!confirm('解約すると、' + last + 'まで今のまま使えます。そのあとの請求はありません。'
+    + (tk ? '終わった時点で有効なチケット（いま' + tk + '枚）が残っていれば、退会にはならず、チケットだけで使えます。残っていなければ自動で退会となり、保存している動画・写真も消えます。' : 'そのあと自動で退会となり、保存している動画・写真も消えます。')
+    + '返金はありません。無料プランへは戻れません。解約しますか？')) return;
   $('cancel').disabled = true;
   try {
     const r = await api('/api/billing/cancel', { method: 'POST' });
     const until = r.until || me.current_period_end;
-    show(Object.assign({}, me, { sub_status: 'canceling', current_period_end: until }));
-    $('cancelok').textContent = '解約を受け付けました。' + (until ? md(until) : '次の更新日') + 'まで使えます';
+    show(Object.assign({}, me, { sub_status: 'canceling', current_period_end: until, period_last: until ? until - 86400 : null }));
+    $('cancelok').textContent = '解約を受け付けました。' + (until ? md(until - 86400) : '次の更新日の前日') + 'まで使えます';
     $('cancelok').hidden = false;
   } catch (e) { $('payerr').textContent = e.message; $('payerr').hidden = false; }
   $('cancel').disabled = false;

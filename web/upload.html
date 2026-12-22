@@ -21,6 +21,9 @@
 .prog .sub{color:var(--sub);font-size:14px;margin:var(--s1) 0 0}
 .track{height:10px;border-radius:999px;background:var(--surface);overflow:hidden;margin:var(--s2) 0 0;border:1px solid var(--line)}
 .fill{height:100%;width:0;background:var(--pri);transition:width .2s}
+.cost{margin:0 0 var(--s3);font-size:15px}
+.cost h2{margin:0 0 var(--s1);font-size:18px}
+.cost p{margin:0 0 var(--s4)}
 .resume{margin:var(--s3) 0 0}
 /* 写真を何枚かまとめて選んだときの見比べ: 1列で大きく並べ、押した1枚を送る */
 .cands{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s1);margin:var(--s3) 0 0}
@@ -55,12 +58,21 @@
     <ol class="steps"><li class="on">1 送る</li><li>2 選ぶ</li><li>3 確認</li><li>4 保存</li></ol>
     <h1>動画を1本選んでください</h1>
     <p class="lead" id="vlead">選ぶとすぐに送信します。届いたら顔を探して、残したい人を選べるようにします。</p>
+    <p class="notice plain cost" id="vcost" hidden></p>
     <label class="drop" id="vdrop">
       <input type="file" id="vfile" accept="video/*">
       <span class="big" id="vbig">動画を選ぶ</span>
       <span class="small" id="vlimit">1本3GBまで</span>
     </label>
     <p class="note" id="vest" hidden></p>
+    <section class="notice plain cost" id="vask" aria-labelledby="vaskh" hidden>
+      <h2 id="vaskh" tabindex="-1"></h2>
+      <p id="vaskt"></p>
+      <div class="stack">
+        <button type="button" class="btn btn-pri" id="vyes"></button>
+        <button type="button" class="btn btn-ter" id="vno">送らずに戻る</button>
+      </div>
+    </section>
     <div id="vpending" hidden></div>
     <div class="prog" id="vprog" hidden>
       <div class="label" id="vlabel" aria-live="polite">送信しています…</div>
@@ -77,6 +89,7 @@
     <ol class="steps"><li class="on">1 写真を選ぶ</li><li>2 残す顔を選ぶ</li><li>3 保存する</li></ol>
     <h1>写真を1枚選んでください</h1>
     <p class="lead">選んだ写真を大きく表示します。「この写真を送る」で送信して、顔を探します（数秒〜十数秒）。</p>
+    <p class="notice plain cost" id="pcost" hidden></p>
     <label class="drop" id="drop">
       <input type="file" id="file" accept="image/*" multiple>
       <span class="big">写真を選ぶ</span>
@@ -111,6 +124,11 @@ const $ = id => document.getElementById(id);
 const TYPE = new URLSearchParams(location.search).get('type') === 'photo' ? 'photo' : 'video';
 $(TYPE).hidden = false;
 $(TYPE === 'video' ? 'tabv' : 'tabp').setAttribute('aria-current', 'page');
+
+let phTicket = false;  // 写真: チケットを使うと画面に出して送る
+// 枠で送るか、チケットを何枚使うかを、送る前に出す（決めるのはサーバー。受け取ったときに枠 → チケットの順で使う）
+const leftText = (c, n) => 'チケットを' + n + '枚使います（残り' + c.tickets + '枚 → 送ったあと' + (c.tickets - n) + '枚）';
+const needTicket = (c, dur) => c.plan_video_sec !== null && (c.plan_video_sec === 0 || dur > c.plan_video_sec + 0.5);
 
 // ------------------------------------------------------------ 写真（従来どおり）
 const MAX = 30 * 1024 * 1024;
@@ -173,7 +191,7 @@ function sendPhoto(f) {
   if (f.size > MAX) { fail('この写真は ' + (f.size / 1048576).toFixed(1) + 'MB あります。30MBまでの写真を選んでください'); return; }
   $('drop').style.display = 'none'; $('prog').hidden = false; setPct(0);
   $('plabel').textContent = '送信しています… 0%';
-  const fd = new FormData(); fd.append('file', f, f.name || 'photo.jpg');
+  const fd = new FormData(); fd.append('file', f, f.name || 'photo.jpg'); if (phTicket) fd.append('use_tickets', '1');
   const x = new XMLHttpRequest();
   x.open('POST', '/api/photos');
   x.upload.onprogress = e => {
@@ -185,6 +203,7 @@ function sendPhoto(f) {
   x.onload = () => {
     if (x.status === 401) { location.href = '/'; return; }
     let j = null; try { j = JSON.parse(x.responseText); } catch (e) { }
+    if (x.status === 409) photoCost();  // 枠が無くなっていた → 次はチケットの枚数を出して送ってもらう
     if (x.status !== 200 || !j) { fail((j && j.detail) || (x.status === 413 ? '写真は30MBまでです' : '送信に失敗しました。もう一度お試しください'), x.status === 402); return; }
     location.href = '/pick/' + j.id;
   };
@@ -193,7 +212,7 @@ function sendPhoto(f) {
 }
 
 // ------------------------------------------------------------ 動画（8MB ごとに分割・途中から再開）
-let CFG = null, cur = null;  // cur = {file, key, up}
+let CFG = null, tkOk = false, cur = null;  // cur = {file, key, up}
 let sending = false, putX = null, lastProg = 0, onVisible = null, wake = null, diag = null;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -336,8 +355,16 @@ async function sendAll() {
   }
   diagSend();
   vpct(100, '届きました。受け取りを確認しています…', '');
+  const done = () => fetch('/api/uploads/' + up.id + '/complete', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ use_tickets: tkOk }) });
   try {
-    const j = await api('/api/uploads/' + up.id + '/complete', { method: 'POST' });
+    let r = await done(), j = await r.json().catch(() => null);
+    if (r.status === 409 && j && j.need_tickets) {  // 送っている間に、ほかの送信で枠が無くなった
+      CFG.tickets = j.balance; CFG.plan_video_sec = 0; $('vprog').hidden = true;
+      if (!await askTicket(0)) { $('vcost').textContent = '動画1本に' + leftText(CFG, CFG.ticket_cost); vfail('送信を止めました。同じ動画をもう一度選ぶと、続きから送れます', false); return; }
+      tkOk = true; $('vprog').hidden = false; r = await done(); j = await r.json().catch(() => null);
+    }
+    if (r.status === 401) { location.href = '/'; return; }
+    if (!r.ok || !j) { const e = new Error((j && j.detail) || '通信に失敗しました。電波のよい場所でもう一度お試しください'); e.status = r.status; throw e; }
     store.del(key);
     location.href = '/status/' + j.id;
   } catch (e) {
@@ -353,11 +380,24 @@ $('vresume').addEventListener('click', async () => {
   try { cur.up = await api('/api/uploads/' + cur.up.id); } catch (e) { vfail(e.message, true); return; }
   sendParts();
 });
+// チケットを使う動画は、送り始める前に枚数を見せて選んでもらう。true=送る
+function askTicket(dur) {
+  const n = CFG.ticket_cost, over = CFG.plan_video_sec > 0;
+  $('vaskh').textContent = 'この動画にチケットを' + n + '枚使いますか？';
+  $('vaskt').textContent = (over ? '枠の残りは ' + mmss(CFG.plan_video_sec) + '、この動画は ' + mmss(dur) + ' です。' : '')
+    + 'いまの残り ' + CFG.tickets + '枚 → 送ったあと ' + (CFG.tickets - n) + '枚。処理できなかったときは戻します。';
+  $('vyes').textContent = 'チケット' + n + '枚で送る';
+  $('vcost').hidden = $('vdrop').hidden = $('vest').hidden = true; $('vask').hidden = false; $('vaskh').focus();
+  return new Promise(res => {
+    const end = ok => { $('vask').hidden = true; $('vyes').onclick = $('vno').onclick = null; if (!ok) { $('vdrop').hidden = false; $('vcost').hidden = false; $('vfile').value = ''; $('vbig').textContent = '動画を選ぶ'; } res(ok); };
+    $('vyes').onclick = () => end(true); $('vno').onclick = () => end(false);
+  });
+}
 $('vfile').addEventListener('change', async () => {
   const f = $('vfile').files[0];
   if (!f) return;
   $('verr').hidden = true; $('vresume').hidden = true; $('vplan').hidden = true;
-  if (!CFG) { try { CFG = await api('/api/config'); } catch (e) { vfail(e.message, false); return; } }
+  try { CFG = await api('/api/config'); } catch (e) { vfail(e.message, false); return; }
   if (CFG.video_block) { vfail(CFG.video_block, false, true); return; }
   if (f.size > CFG.max_video_bytes) { vfail('この動画は ' + mb(f.size) + ' です。1本3GBまでです', false); return; }
   $('vbig').textContent = '長さを確認しています…';
@@ -365,6 +405,10 @@ $('vfile').addEventListener('change', async () => {
   if (dur > CFG.max_video_sec + 0.5) {
     const m = Math.floor(dur / 60), s = Math.floor(dur % 60);
     vfail('この動画は ' + m + ' 分 ' + s + ' 秒です。' + CFG.plan_label + 'プランは1本' + limitText(CFG.max_video_sec) + 'までです', false, true); return;
+  }
+  if (needTicket(CFG, dur)) {
+    if (CFG.tickets < CFG.ticket_cost) { vfail('枠の残りは ' + mmss(CFG.plan_video_sec) + ' です（この動画は ' + mmss(dur) + '）。' + (CFG.tickets ? 'チケットは残り' + CFG.tickets + '枚で、動画1本に' + CFG.ticket_cost + '枚要ります。' : ''), false, true); return; }
+    if (!await askTicket(dur)) return;
   }
   const key = 'fm_up_' + [f.name, f.size, f.lastModified].join('_');
   let up = null;
@@ -379,6 +423,7 @@ $('vfile').addEventListener('change', async () => {
   }
   cur = { file: f, key, up }; diag = null;
   saveMeta(f, up.id, dur);
+  tkOk = needTicket(CFG, dur);  // ここまで来ていれば、チケットを使うことは選んである
   const est = CFG.est;
   $('vlead').textContent = (dur ? mmss(dur) + '・' : '') + mb(f.size) + ' の動画を送ります。' + (est && dur
     ? '届いてから顔を選べるまで 約' + ceilMin(est.prep_per_min * dur / 60 + est.queue_sec) + '分'
@@ -386,13 +431,23 @@ $('vfile').addEventListener('change', async () => {
   sendParts();
 });
 if (TYPE === 'photo') {  // 今月の写真を使いきっていたら、選ぶ前に理由と次の一歩を出す
-  api('/api/config').then(c => { if (c.image_block) fail(c.image_block, true); }).catch(() => { });
+  photoCost();
+}
+function photoCost() {
+  api('/api/config').then(c => {
+    phTicket = c.ticket_image > 0;
+    if (c.image_block) { fail(c.image_block, true); return; }
+    if (c.ticket_image) { $('pcost').textContent = '写真1枚に' + leftText(c, c.ticket_image); $('zsend').textContent = 'チケット' + c.ticket_image + '枚で、この写真を送る'; $('pcost').hidden = false; }
+    else if (c.tickets) { $('pcost').textContent = '今回は' + c.plan_label + 'プランの枠で送ります。チケットは使いません（残り' + c.tickets + '枚）'; $('pcost').hidden = false; }
+  }).catch(() => { });
 }
 if (TYPE === 'video') {
   (async () => {
     try {
       CFG = await api('/api/config');
       if (CFG.video_block) { vfail(CFG.video_block, false, true); $('vdrop').hidden = true; return; }
+      if (needTicket(CFG, 0)) { $('vcost').textContent = '動画1本に' + leftText(CFG, CFG.ticket_cost); $('vcost').hidden = false; }
+      else if (CFG.tickets) { $('vcost').textContent = '今回は' + CFG.plan_label + 'プランの枠で送ります。チケットは使いません（残り' + CFG.tickets + '枚）'; $('vcost').hidden = false; }
       $('vlimit').textContent = limitText(CFG.max_video_sec) + 'まで・1本3GBまで';
       const est = CFG.est;
       if (est) {

@@ -31,6 +31,7 @@ textarea{width:100%;min-height:96px;padding:var(--s3) var(--s4);resize:vertical}
     <textarea id="note" maxlength="500"></textarea>
     <p class="notice plain keep" id="enkeep" hidden>退会すると、1月1日からの自動の請求も無くなります。無料で使えるのも、いま退会した時点で終わりです。年内だけ使いたいときは、退会せずに設定の「1月1日からの使い方」から取りやめてください。</p>
     <p class="notice plain keep" id="keep">退会すると、有料プランの残り期間も終了し（返金はありません）、保存している動画・写真はすぐ消えます。期間の終わりまで使いたいときは、設定の「解約する」を選んでください。</p>
+    <p class="notice warn keep" id="tkeep" hidden></p>
     <div class="stack acts">
       <button class="btn btn-danger" type="submit" id="go" disabled>退会する</button>
       <p class="note" id="hint">理由を選ぶと押せるようになります。</p>
@@ -42,7 +43,7 @@ textarea{width:100%;min-height:96px;padding:var(--s3) var(--s4);resize:vertical}
 <script src="/static/common.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-api('/api/me').then(m => { if (m.enroll && m.enroll.editable) { $('enkeep').hidden = false; $('keep').textContent = '保存している動画・写真はすぐ消えます。登録したカードも外します。'; } }).catch(() => { });
+api('/api/me').then(m => { if (m.tickets.balance) { $('tkeep').textContent = '残っているチケット ' + m.tickets.balance + '枚も無くなります。返金はなく、登録し直しても戻りません。'; $('tkeep').hidden = false; } if (m.enroll && m.enroll.editable) { $('enkeep').hidden = false; $('keep').textContent = '保存している動画・写真はすぐ消えます。登録したカードも外します。'; } }).catch(() => { });
 $('f').addEventListener('change', () => { const on = !!document.querySelector('input[name=r]:checked'); $('go').disabled = !on; $('hint').hidden = on; });
 $('f').addEventListener('submit', async ev => {
   ev.preventDefault();

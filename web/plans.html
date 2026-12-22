@@ -39,6 +39,7 @@ h2 + .note{margin:0 0 var(--s3)}
     <div class="k">いまのプラン</div>
     <div class="v" id="cur">—</div>
     <p class="s" id="curs"></p>
+    <p class="s" id="tks" hidden></p>
     <p class="s" id="pend" hidden></p>
     <a href="/start" id="enl" hidden></a>
   </div>
@@ -74,6 +75,18 @@ function rowsOf(dl, rows) { for (const [k, v] of rows) dl.append(el('dt', '', k)
 function unit(label, value, tail) { const p = el('p', 'unit'); p.append(label, el('b', '', value), tail); return p; }
 (async () => {
   try { const f = sessionStorage.getItem('planFlash'); if (f) { $('ok').textContent = f; $('ok').hidden = false; sessionStorage.removeItem('planFlash'); } } catch (e) { }
+  // チケットの支払いから戻ったとき: 付いたかはサーバーに聞く（この画面を開いただけでは付かない）
+  const sid = new URLSearchParams(location.search).get('ticket');
+  if (sid) {
+    history.replaceState(null, '', '/plans');
+    $('ok').textContent = 'お支払いを確かめています…'; $('ok').hidden = false;
+    let r = null;
+    for (let i = 0; i < 15 && !(r && r.granted); i++) {
+      if (i) await new Promise(x => setTimeout(x, 1500));
+      try { r = await api('/api/billing/tickets/' + encodeURIComponent(sid)); } catch (e) { }
+    }
+    $('ok').textContent = r && r.granted ? 'チケットを追加しました（残り' + r.tickets.balance + '枚）' : 'まだ確認できていません。お支払いが済んでいれば、少し待つとチケットが増えます。';
+  }
   let d;
   try { d = await api('/api/plans'); } catch (e) { showErr(e); return; }
   const me = d.me, en = me.enroll, label = k => (d.plans.find(p => p.key === k) || {}).label || me.plan_label;
@@ -96,7 +109,7 @@ function unit(label, value, tail) { const p = el('p', 'unit'); p.append(label, e
     $('enl').hidden = false;
   } else {
     $('cur').textContent = me.plan_label + (me.hq ? '＋高画質' : '') + (me.campaign ? '（リリース記念で増量中）' : '');
-    $('curs').textContent = me.trial_expired ? 'お試し期間は終わっています' : quotaLine(me);
+    $('curs').textContent = me.trial_expired ? '無料で使える期間は終わっています' : me.ticket_only ? '' : quotaLine(me);
   }
   if (!open && !inFree) {
     const s = ymd(me.billing_start);
@@ -173,8 +186,21 @@ function unit(label, value, tail) { const p = el('p', 'unit'); p.append(label, e
   if (isTk) { nm.append(el('span', 'tag', md(en.start_at) + 'から')); $('tk').classList.add('cur'); }
   pr.append(yen(t.price), el('small', '', '（税込）')); head.append(nm, pr);
   const dl = el('dl'); rowsOf(dl, [['写真1枚', t.image + '枚使う'], ['動画1本', t.video + '枚使う'], ['有効期限', '買った日から' + t.days + '日']]);
+  if (me.tickets.balance) {
+    $('tks').textContent = 'チケット 残り' + me.tickets.balance + '枚（' + me.tickets.lots.map(x => x.remaining + '枚は' + md(x.last_day) + 'まで').join('・') + '）'; $('tks').hidden = false;
+  }
   $('tk').append(head, unit('動画1本あたり ', yen(t.price / t.count * t.video), '・写真1枚あたり ' + yen(t.price / t.count)), dl,
     el('p', 'note', '買ったあとの返金はありません。期限が過ぎると使えなくなります。'));
+  if (!inFree) {
+    const b = el('button', 'btn btn-sec', 'チケット' + t.count + '枚を' + yen(t.price) + 'で買う' + (open ? '' : '（受付前）')); b.type = 'button';
+    b.disabled = !open || me.sub_status === 'past_due';
+    if (me.tester) $('tk').append(el('p', 'note', 'いまは無料で上限なく使えるので、チケットは減りません。有効期限は買った日から数えます。'));
+    b.addEventListener('click', async () => {
+      $('err').hidden = true; b.disabled = true;
+      try { const r = await post('/api/billing/tickets'); location.href = r.url; } catch (e) { b.disabled = false; showErr(e); }
+    });
+    $('tk').append(b);
+  }
   $('tk').hidden = false;
 })();
 function quotaLine(me) {
