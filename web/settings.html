@@ -30,7 +30,12 @@
     <div class="row"><span>プラン</span><span class="v" id="plan">—</span></div>
     <div class="row"><span>契約</span><span class="v" id="sub">—</span></div>
     <div class="row" id="hqrow" hidden><span>高画質オプション</span><span class="v" id="hqv"></span></div>
-    <a class="btn btn-sec" href="/plans" style="margin-top:var(--s3)">プランを比較する</a>
+    <a class="btn btn-sec" id="toplans" href="/plans" style="margin-top:var(--s3)">プランとチケットを見る</a>
+  </section>
+  <section class="sec" id="ensec" hidden>
+    <h2>1月1日からの使い方</h2>
+    <p class="note" id="ennote" style="margin:0 0 var(--s3);color:var(--fg)"></p>
+    <a class="btn btn-sec" href="/start" id="enlink"></a>
   </section>
   <section class="sec">
     <h2><label for="ig">Instagram のユーザー名（任意）</label></h2>
@@ -74,8 +79,21 @@
 <script>
 const $ = id => document.getElementById(id);
 const md = ts => { const t = new Date(ts * 1000); return (t.getMonth() + 1) + '月' + t.getDate() + '日'; };
+const jd = ts => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric' }).format(new Date(ts * 1000));
+function showEnroll(m) {  // 年内無料の人: 1/1 からの使い方の変更・取りやめへの入口
+  const e = m.enroll && m.enroll.editable ? m.enroll : null;
+  $('ensec').hidden = !e;
+  if (!e) return;
+  $('plan').textContent = '年内無料';
+  $('toplans').hidden = e.needs_card;
+  $('ennote').textContent = e.needs_card ? '使い方を選んでカードを登録すると、' + jd(e.free_last) + 'まで無料で使えます。'
+    : e.state === 'ready' ? jd(e.start_at) + 'に ' + e.choice_label + '（' + (e.choice === 'ticket' ? '' : '月') + e.price + '円）へ自動で移ります。' + jd(e.free_last) + 'までに取りやめると、1円も請求しません。'
+    : jd(e.start_at) + 'からの自動の請求は取りやめ済みです。' + jd(e.free_last) + 'までは無料で使えます。';
+  $('enlink').textContent = e.needs_card ? '使い方を選んでカードを登録する' : e.state === 'ready' ? '内容を確かめる・変える・取りやめる' : '1月1日からの使い方を選び直す';
+}
 function subText(m) {
   const end = m.current_period_end ? md(m.current_period_end) : '';
+  if (m.enroll && m.enroll.editable) return m.enroll.needs_card ? 'カードの登録待ち' : jd(m.enroll.free_last) + 'まで無料';
   if (m.sub_status === 'active') return end ? '次の更新日 ' + end : '契約中';
   if (m.sub_status === 'canceling') return end ? '解約処理中（' + end + 'まで使えます）' : '解約処理中';
   if (m.sub_status === 'past_due') return 'お支払いの確認ができていません';
@@ -88,7 +106,9 @@ function show(m) {
   $('name').textContent = m.display_name || 'ゲスト';
   $('plan').textContent = m.plan_label;
   $('sub').textContent = subText(m);
-  const hasSub = ['active', 'canceling', 'past_due'].includes(m.sub_status);
+  showEnroll(m);
+  const enReady = !!(m.enroll && m.enroll.editable && m.enroll.state === 'ready');  // カードを登録済み（チケットを選んだ人も）
+  const hasSub = enReady || ['active', 'canceling', 'past_due'].includes(m.sub_status);
   if (m.stripe_ready) {
     $('pay').textContent = '支払いを管理する（カード変更・請求履歴）';
     $('pay').disabled = !hasSub || paying;

@@ -27,7 +27,7 @@
           <div class="fld"><label for="plan">プラン</label><select class="a-sel" id="plan"></select></div>
           <div class="fld"><span>高画質オプション</span>
             <label class="sw2"><input type="checkbox" id="hq"><span class="track" aria-hidden="true"></span><span id="hqs">OFF</span></label>
-            <span class="hint" id="hqhint">動画A・動画B のときだけ付けられます</span></div>
+            <span class="hint" id="hqhint">無料・画像のみには付けられません</span></div>
           <div class="fld"><label for="role">権限</label><select class="a-sel" id="role"><option value="user">user（利用者）</option><option value="tester">tester（テスター・上限なし）</option><option value="admin">admin（運営）</option></select></div>
           <div class="fld" id="tufld" hidden><label for="tester_until">テスターの期限（この日まで）</label><input class="a-sel" type="date" id="tester_until"></div>
           <div class="fld"><label for="line_channel_no">公式 LINE の番号</label><select class="a-sel" id="line_channel_no"></select><span class="hint">通知はこの番号の公式 LINE から届きます</span></div>
@@ -103,7 +103,7 @@ function syncHq() {
   $('hq').disabled = !ok;
   if (!ok) $('hq').checked = false;
   $('hqs').textContent = $('hq').checked ? 'ON' : 'OFF';
-  $('hqhint').textContent = ok ? '元の解像度・fps で書き出します' : '動画A・動画B のときだけ付けられます';
+  $('hqhint').textContent = ok ? '元の解像度・fps で書き出します' : '無料・画像のみには付けられません';
 }
 function syncTester() { $('tufld').hidden = $('role').value !== 'tester'; }
 $('role').addEventListener('change', syncTester);

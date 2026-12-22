@@ -68,7 +68,7 @@
   <section class="stop" id="stop" aria-labelledby="stoph" hidden>
     <h2 id="stoph"></h2>
     <p id="stopd"></p>
-    <a class="btn btn-pri" id="stopplan" href="/plans" hidden>プランを選ぶ</a>
+    <a class="btn btn-pri" id="stopplan" href="/plans" hidden>プランとチケットを見る</a>
     <button class="btn btn-pri" type="button" id="stoppay" hidden>支払い方法を更新する</button>
     <p class="err" id="stoperr" role="alert" hidden></p>
   </section>
@@ -90,8 +90,8 @@
       <div><div class="k">写真</div><div class="v" id="qi">—</div><div class="s" id="qis"></div></div>
     </div>
     <p class="qhq" id="qhq" hidden>高画質オプション: ON（元の解像度と fps で書き出します）</p>
-    <p class="qhq" id="qnew" hidden>お知らせ: 動画は1本3分・3GBまで送れるようになりました</p>
-    <a class="qlink" href="/plans">プランを比較する</a>
+    <p class="qhq" id="qnext" hidden></p>
+    <a class="qlink" id="qlink" href="/plans">プランとチケットを見る</a>
   </section>
   <h2 class="recent">最近の動画と写真</h2>
   <p class="note" id="keepnote">元の動画・写真は完成から24時間、完成したものは30日で自動で消えます。</p>
@@ -114,7 +114,7 @@ function showBlocked(m) {
   document.querySelector('#empty span').hidden = true;  // 送るボタンが無いので「上から送って」は出さない
   if (m.blocked === 'trial_expired') {
     $('stoph').textContent = 'お試し期間が終わりました';
-    $('stopd').textContent = 'プランを選ぶと続けて使えます。新しい送信と書き出しはできません。完成したものは保存期限まで保存できます。';
+    $('stopd').textContent = 'プランかチケットを選ぶと続けて使えます。新しい送信と書き出しはできません。完成したものは保存期限まで保存できます。';
     $('stopplan').hidden = false;
   } else {
     $('stoph').textContent = 'お支払いの確認ができていません';
@@ -156,16 +156,23 @@ api('/api/me').then(m => {
     $('qsub').classList.add('cancel'); $('qsub').hidden = false;
   }
   if (m.campaign) { const c = document.createElement('span'); c.className = 'camp'; c.textContent = 'リリース記念で増量中'; $('qpl').append(' ', c); }
-  if (m.tester) { const c = document.createElement('span'); c.className = 'camp'; c.textContent = m.tester_until ? 'テスター（' + md(m.tester_until - 1) + 'まで・枚数と本数の上限なし）' : 'テスター（枚数・本数の上限なし）'; $('qpl').append(' ', c); }
+  const en = m.enroll && m.enroll.editable ? m.enroll : null;  // 年内無料の人
+  if (en) {
+    const jd = ts => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'long', day: 'numeric' }).format(new Date(ts * 1000));
+    $('qpl').textContent = jd(en.free_last) + 'まで無料';
+    $('qsub').textContent = en.state === 'ready' ? jd(en.start_at) + 'から ' + en.choice_label + '（' + (en.choice === 'ticket' ? '' : '月') + en.price + '円）に自動で移ります'
+      : jd(en.start_at) + 'からの自動の請求は取りやめ済みです';
+    $('qsub').hidden = false;
+    $('qlink').href = '/start'; $('qlink').textContent = en.state === 'ready' ? '内容を確かめる・変える・取りやめる' : '1月からの使い方を選び直す';
+  } else if (m.tester) { const c = document.createElement('span'); c.className = 'camp'; c.textContent = m.tester_until ? 'テスター（' + md(m.tester_until - 1) + 'まで・枚数と本数の上限なし）' : 'テスター（枚数・本数の上限なし）'; $('qpl').append(' ', c); }
   if (!m.video_allowed) { $('qv').textContent = 'なし'; $('qvs').textContent = 'プランを変えると送れます'; }
   else if (r.video_count !== null) { $('qv').textContent = 'あと' + r.video_count + '本'; $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
   else if (r.video_sec !== null) { $('qv').textContent = 'あと' + mmss(r.video_sec); $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
-  else { $('qv').textContent = '無制限'; $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
-  $('qi').textContent = r.images === null ? '無制限' : 'あと' + r.images + '枚';
+  else { $('qv').textContent = '上限なし'; $('qvs').textContent = '1本' + limitLen(m.video_len) + 'まで'; }
+  $('qi').textContent = r.images === null ? '上限なし' : 'あと' + r.images + '枚';
   $('qis').textContent = m.limits.images === null ? '' : '月' + m.limits.images + '枚まで';
   $('keepnote').textContent = '元の動画・写真は完成から' + m.source_hours + '時間、完成したものは' + m.output_days + '日で自動で消えます。';
   $('qhq').hidden = !m.hq;
-  $('qnew').hidden = !m.video_allowed;
   $('quota').hidden = false;
 }).catch(() => { });
 

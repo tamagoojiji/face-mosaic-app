@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 
 import stripe
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
@@ -30,7 +30,7 @@ from worker.engine import video as vengine
 from worker.run import paths as vpaths
 
 from . import config, db
-from .services import billing, discord, monitor, notify, quota, retention, review
+from .services import billing, discord, enroll, monitor, notify, quota, retention, review
 
 log = logging.getLogger("uvicorn.error")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -70,6 +70,7 @@ async def review_loop():
 @asynccontextmanager
 async def lifespan(_app):
     db.init()
+    enroll.adopt_early_signups()
     if config.LINE_MOCK_BLOCKED:
         log.error("LINE_MOCK=1 は公開 URL（https）では使えないため無効にしました。.env から LINE_MOCK を消してください")
     if config.AUTH_MODE_REQUESTED == "line" and config.AUTH_MODE != "line":
@@ -287,7 +288,11 @@ def _notify_registered(u):
         kw = {"text": f"登録ありがとうございます。{billing._md(u['tester_until'] - 1)}までテスターとして、"
                       "写真・動画の枚数と本数の上限なく使えます（動画は1本3分まで）。"
                       "気になったことは 設定 →「問題を報告する」から教えてください。"}
-    if u.get("trial_ends_at") and u["trial_ends_at"] <= time.time():  # 再登録でお試しが終わっている
+    if quota.needs_card(u):  # 年内無料の対象: 選択とカード登録が終わるまで使えない
+        e = db.enrollment(u["id"])
+        kw = {"text": f"登録ありがとうございます。1月からの使い方を選んでカードを登録すると、{billing._md(e['start_at'] - 1)}まで"
+                      "無料で使えます。", "link": "/start"}
+    elif u.get("trial_ends_at") and u["trial_ends_at"] <= time.time():  # 再登録でお試しが終わっている
         kw = {"text": "おかえりなさい。お試し期間は終了しているため、プランを選ぶと使えます。", "link": "/plans"}
     # ログインの画面遷移を LINE API の応答で待たせない
     threading.Thread(target=notify.push_user, args=("registered", u), kwargs=kw, daemon=True).start()
@@ -300,6 +305,9 @@ def reactivate_user(u, name):
     cols = {} if u.get("line_channel_no") is not None else {"line_channel_no": db.assign(u["line_user_id"])}
     db.update_user(u["id"], status="active", display_name=name, plan="free", hq=0, notify=1, ig_asked_at=None,
                    agreed_at=None, trial_ends_at=trial, **cols)
+    start = quota.enroll_window()
+    if start and quota.setting("signup_free_rejoin") == "1" and u["role"] != "admin":  # 年内無料は登録し直しも新規と同じ
+        db.start_enrollment(u["id"], start)
     u = db.get_user(u["id"])
     discord.usage(f"新規登録（退会後の再登録）: {discord.who(u)}")
     _notify_registered(u)
@@ -324,7 +332,9 @@ def _login_line_user(request, line_user_id, name, friend=None):
             return RedirectResponse("/?e=closed", status_code=303)
         no = db.assign(line_user_id)
         cols = {}
-        days = quota.signup_tester_days()
+        # 年内無料（signup_free_until）が入っている間はそちらが優先。過ぎたら通常登録
+        free_start = quota.enroll_window()
+        days = 0 if (quota.setting("signup_free_until") or "").strip() else quota.signup_tester_days()
         if days > 0:
             last = datetime.datetime.now(quota.JST).date() + datetime.timedelta(days=days - 1)
             cols = {"role": "tester", "tester_until": quota.tester_until_ts(last.isoformat())}
@@ -336,7 +346,11 @@ def _login_line_user(request, line_user_id, name, friend=None):
         try:
             u = db.create_user(line_user_id=line_user_id, display_name=name, line_channel_no=no,
                                trial_ends_at=time.time() + db.TRIAL_DAYS * 86400, **cols)
-            if tester:
+            if free_start:
+                db.start_enrollment(u["id"], free_start)
+                u = db.get_user(u["id"])
+                discord.usage(f"新規登録（年内無料・カード登録待ち）: {discord.who(u)}")
+            elif tester:
                 discord.usage(f"新規登録（テスター・{last.month}/{last.day}まで）: {discord.who(u)}")
             else:
                 discord.usage(f"新規登録: {discord.who(u)}")
@@ -416,7 +430,8 @@ def line_mock_login(request: Request, user_id: str = Form(""), name: str = Form(
     return _login_line_user(request, user_id, name.strip()[:40] or "テスト利用者")
 
 
-def _guarded(request, name, onboarding=True):
+def _guarded(request, name, onboarding=True, card=True):
+    """card=False は、カードの登録がまだの人（年内無料）でも開ける画面。"""
     u = current_user(request)
     if not u:
         return RedirectResponse("/", status_code=302)
@@ -425,6 +440,8 @@ def _guarded(request, name, onboarding=True):
             return RedirectResponse("/welcome", status_code=302)
         if not u["agreed_at"]:
             return RedirectResponse("/agree", status_code=302)
+        if card and quota.needs_card(u):
+            return RedirectResponse("/start", status_code=302)
     return page(name)
 
 
@@ -442,6 +459,15 @@ def agree_page(request: Request):
     return _guarded(request, "agree.html", onboarding=False)
 
 
+@app.get("/start")
+def start_page(request: Request):
+    """年内無料の人: 1/1 からの使い方の選択・最終確認・カード登録・変更・取りやめ。"""
+    u = current_user(request)
+    if u and not db.enrollment(u["id"]):
+        return RedirectResponse("/plans", status_code=302)
+    return _guarded(request, "start.html", card=False)
+
+
 @app.get("/plans")
 def plans_page(request: Request):
     return _guarded(request, "plans.html")
@@ -449,17 +475,17 @@ def plans_page(request: Request):
 
 @app.get("/report")
 def report_page(request: Request):
-    return _guarded(request, "report.html")
+    return _guarded(request, "report.html", card=False)
 
 
 @app.get("/settings")
 def settings_page(request: Request):
-    return _guarded(request, "settings.html")
+    return _guarded(request, "settings.html", card=False)
 
 
 @app.get("/withdraw")
 def withdraw_page(request: Request):
-    return _guarded(request, "withdraw.html")
+    return _guarded(request, "withdraw.html", card=False)
 
 
 @app.get("/withdrawn")
@@ -470,12 +496,21 @@ def withdrawn_page():
 LEGAL_PAGES = ("terms", "privacy", "tokushoho")
 
 
+def _render(path):
+    """規約・説明書の {{ticket_days}}（チケットの有効日数）を quota の値に置き換えて出す。"""
+    if not os.path.isfile(path):
+        raise HTTPException(404, "見つかりません")
+    with open(path, encoding="utf-8") as f:
+        html = f.read().replace("{{ticket_days}}", str(quota.TICKET_VALID_DAYS))
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/legal/{name}")
 def legal_page(name: str):
     """利用規約・プライバシーポリシー・特商法表記（ログイン不要・公開）。"""
     if name not in LEGAL_PAGES:
         raise HTTPException(404, "見つかりません")
-    return page(os.path.join("legal", name + ".html"))
+    return _render(os.path.join(WEB, "legal", name + ".html"))
 
 
 MANUAL = os.path.join(ROOT, "docs", "manual")
@@ -495,7 +530,7 @@ def manual_page(name: str):
     name = name.removesuffix(".html")
     if name not in ("quick", "guide", "update-2026-11-05"):
         raise HTTPException(404, "見つかりません")
-    return FileResponse(os.path.join(MANUAL, name + ".html"), headers={"Cache-Control": "no-cache"})
+    return _render(os.path.join(MANUAL, name + ".html"))
 
 
 @app.get("/home")
@@ -1198,6 +1233,8 @@ def _me(u):
             "trial_expired": blocked == "trial_expired", "current_period_end": u.get("current_period_end"),
             "cancel_at_period_end": bool(u.get("cancel_at_period_end")), "pending_plan": u.get("pending_plan"),
             "pending_hq": u.get("pending_hq"), "stripe_ready": billing.ready(), "blocked": blocked,
+            "enroll": enroll.view(u, now), "billing_open": billing.ready() and quota.billing_open(now),
+            "billing_start": quota.setting("billing_start") or "",
             "line_friend": u.get("line_friend"), "line_channel_no": ch["no"] if ch else u.get("line_channel_no"),
             "line_channel_name": ch["name"] if ch else None,
             "line_add_url": "https://line.me/R/ti/p/" + ((ch or {}).get("basic_id") or config.LINE_OA_BASIC_ID)}
@@ -1211,15 +1248,68 @@ def api_me(request: Request):
 @app.get("/api/plans")
 def api_plans(request: Request):
     u = require_api(request)
-    # price = この人が払う月額（記念価格 or 定価）、launch_price = 記念価格、regular_price = 定価
-    plans = [dict(quota.PLANS[k], key=k, price=quota.price_yen(u, k), launch_price=quota.PLANS[k]["price"])
-             for k in quota.PLAN_ORDER]
+    # いま申し込めるプランだけ（旧プランの人のいまのプラン名は me.plan_label）
+    plans = [dict(quota.PLANS[k], key=k) for k in quota.SALE]
     hq = dict(quota.HQ_OPTION, plans=[{"key": k, "label": quota.PLANS[k]["label"],
-                                       "price": quota.price_yen(u, k) + quota.HQ_OPTION["price"]}
-                                      for k in quota.HQ_OPTION["plans"]])
-    launch = {"until": quota.launch_until(), "active": quota.launch_active(), "applies": quota.uses_launch(u),
-              "mine": bool(u.get("launch_price"))}
-    return JSONResponse({"me": _me(u), "plans": plans, "hq_option": hq, "launch": launch}, headers=NO_STORE)
+                                       "price": quota.price_yen(u, k) + quota.HQ_OPTION["price"]} for k in quota.SALE])
+    return JSONResponse({"me": _me(u), "plans": plans, "hq_option": hq, "ticket": quota.TICKET}, headers=NO_STORE)
+
+
+# ---------------------------------------------------------------- 年内無料の人の登録（1/1 からの使い方）
+
+def _enroll_view(u):
+    e = enroll.view(u)
+    if not e:
+        raise HTTPException(404, "年内無料の対象ではありません")
+    return dict(e, options=enroll.options(e["start_at"]), stripe_ready=billing.ready())
+
+
+async def _enroll_choice(request):
+    choice = (await _json_body(request)).get("choice")
+    if choice not in quota.ENROLL_CHOICES:
+        raise HTTPException(400, "使い方を1つ選んでください")
+    return choice
+
+
+async def _enroll_run(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except enroll.Closed as e:
+        raise HTTPException(409, str(e))
+    except (enroll.StripeFailed, stripe.StripeError) as e:
+        log.warning("enroll 失敗: %s", type(e.__cause__ or e).__name__)
+        raise HTTPException(502, "決済サービスにつながりませんでした。何も変わっていません。少し待ってもう一度お試しください")
+
+
+@app.get("/api/enroll")
+def api_enroll(request: Request):
+    return JSONResponse(_enroll_view(require_api(request)), headers=NO_STORE)
+
+
+@app.post("/api/enroll/checkout")
+async def api_enroll_checkout(request: Request):
+    u = require_api(request)
+    choice = await _enroll_choice(request)
+    _require_billing()
+    url = await _enroll_run(enroll.checkout_url, u, choice, _base_url(request))
+    return JSONResponse({"url": url}, headers=NO_STORE)
+
+
+@app.post("/api/enroll/change")
+async def api_enroll_change(request: Request):
+    u = require_api(request)
+    choice = await _enroll_choice(request)
+    _require_billing()
+    await _enroll_run(enroll.change, u, choice)
+    return JSONResponse(_enroll_view(db.get_user(u["id"])), headers=NO_STORE)
+
+
+@app.post("/api/enroll/cancel")
+async def api_enroll_cancel(request: Request):
+    u = require_api(request)
+    _require_billing()
+    await _enroll_run(enroll.cancel, u)
+    return JSONResponse(_enroll_view(db.get_user(u["id"])), headers=NO_STORE)
 
 
 @app.post("/api/me/instagram")
@@ -1245,7 +1335,7 @@ def api_agree(request: Request):
     u = require_api(request)
     if not u["agreed_at"]:
         db.update_user(u["id"], agreed_at=time.time())
-    return JSONResponse({"ok": True}, headers=NO_STORE)
+    return JSONResponse({"ok": True, "next": "/start" if quota.needs_card(u) else "/manual/quick"}, headers=NO_STORE)
 
 
 @app.post("/api/me/notify")
@@ -1258,12 +1348,18 @@ async def api_notify(request: Request):
 
 def withdraw_user(u, reason, note=None, cancel=True):
     """退会処理（本人の退会・購読終了の自動退会で共用）。cancel=False は Stripe 側で終わっているとき。"""
+    with billing.LOCK:
+        _withdraw_user(db.get_user(u["id"]), reason, note, cancel)  # 待っている間に契約が変わっていることがある
+
+
+def _withdraw_user(u, reason, note, cancel):
     # status を変える前に送る（退会後は push_user が skip するため）
     notify.push_user("withdrawn", u, text=(
         "更新日になったため退会となりました。" if reason in ("sub_ended", "past_due_expired") else "退会が完了しました。")
         + "保存していた動画・写真は削除しました。ご利用ありがとうございました。")
     if cancel:
         billing.cancel_subscription(u)
+    enroll.close(u)  # 年内無料の人: 1/1 の自動移行をやめてカードを外す
     for j in db.user_jobs(u["id"]):
         shutil.rmtree(job_dir(j["id"]), ignore_errors=True)
     n = db.delete_jobs_of(u["id"])
@@ -1486,16 +1582,30 @@ def _plan_body(b):
     if plan not in quota.PAID:
         raise HTTPException(400, "有料プランを選んでください")
     if hq and plan not in quota.HQ_OPTION["plans"]:
-        raise HTTPException(400, "高画質オプションは動画A・動画B に付けられます")
+        raise HTTPException(400, "高画質オプションはこのプランには付けられません")
     return plan, hq
+
+
+def _require_sale(u, plan):
+    """新しく売るプランか（旧プランは、いまその契約の人が高画質だけ変えるときに限る）。"""
+    if plan not in quota.SALE and plan != u["plan"]:
+        raise HTTPException(400, "このプランは新しい申し込みを受け付けていません")
+
+
+def _require_open():
+    if not quota.billing_open():
+        raise HTTPException(403, "いまは新しい申し込みと購入を受け付けていません。始まる日はプランの画面でお知らせします")
 
 
 @app.post("/api/billing/checkout")
 async def api_checkout(request: Request):
     u = require_api(request)
     plan, hq = _plan_body(await _json_body(request))
+    if plan not in quota.SALE:
+        raise HTTPException(400, "このプランは新しい申し込みを受け付けていません")
     _require_billing()
-    if u.get("sub_status") in ("active", "canceling", "past_due"):
+    _require_open()
+    if u.get("sub_status") in ("active", "trialing", "canceling", "past_due"):
         raise HTTPException(400, "すでに契約中です。プランの変更はこの画面の各プランから選んでください")
     url = await asyncio.to_thread(billing.checkout_url, u, plan, hq, _base_url(request))
     return JSONResponse({"url": url}, headers=NO_STORE)
@@ -1531,6 +1641,7 @@ async def api_resume(request: Request):
 async def api_preview(request: Request):
     u = require_api(request)
     plan, hq = _plan_body(await _json_body(request))
+    _require_sale(u, plan)
     _require_billing()
     _require_sub(u)
     pv = await asyncio.to_thread(billing.preview, u, plan, hq)
@@ -1541,6 +1652,7 @@ async def api_preview(request: Request):
 async def api_change(request: Request):
     u = require_api(request)
     plan, hq = _plan_body(await _json_body(request))
+    _require_sale(u, plan)
     _require_billing()
     _require_sub(u)
     try:

@@ -1,8 +1,8 @@
 """利用者のプラン・高画質オプション・運営権限を変える CLI。管理画面（③b）ができるまでの代わり。
 
   python scripts/users.py list
-  python scripts/users.py set-plan <id> free|image|video_a|video_b
-  python scripts/users.py set-hq <id> 0|1          # 高画質オプション（動画A・B だけ有効）
+  python scripts/users.py set-plan <id> free|standard|premium（旧: image|video_a|video_b）
+  python scripts/users.py set-hq <id> 0|1          # 高画質オプション（無料・画像のみ以外で有効）
   python scripts/users.py set-role <id> user|tester|admin [YYYY-MM-DD]  # tester=枚数・本数の月上限なし（長さ・容量はプランのまま）。
                                                    # 日付=テスターの期限（その日まで・過ぎたら通常扱い）。省略・user/admin は期限なし
 
@@ -76,7 +76,7 @@ def main(argv):
         u = db.get_user(u["id"])
         show(u)
         if u["hq"] and u["plan"] not in quota.HQ_OPTION["plans"]:
-            print("※ 高画質オプションは動画A・動画B のときだけ有効です（いまのプランでは効きません）")
+            print("※ 高画質オプションは無料・画像のみでは有効になりません（いまのプランでは効きません）")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

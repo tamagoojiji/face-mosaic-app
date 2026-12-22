@@ -1,0 +1,294 @@
+"""年内無料の人の「1/1 からの使い方」の選択とカード登録・変更・取りやめ（DESIGN 2節「年内無料と自動移行」）。
+
+流れ: 選ぶ → 最終確認画面 → Stripe Checkout（mode=setup・カードの保存だけ・0円）→ Webhook で反映。
+  スタンダード／プレミアム: start_at（1/1 0:00 JST）までの無料期間つきで購読を作る → Stripe が 1/1 に初回を請求し、以後は毎月1日
+  チケット: カードだけ保存する（1/1 の自動購入は第2段階の処理が行う）
+Checkout の subscription モードは使わない: trial_end が「48時間以上先」に限られ（Stripe の API 仕様）、12/30〜31 の登録・変更ができないため。
+購読には支払い方法を直接付けず、顧客の既定のカードを使う（お支払い管理画面で変えたカードがそのまま効く）。
+変更・取りやめは start_at の前だけ。取りやめると購読を消し、保存したカードも外すので、1/1 には何も請求されない。
+"""
+
+import datetime
+import json
+import logging
+import time
+
+import stripe
+
+from .. import db
+from . import billing, discord, notify, quota
+
+log = logging.getLogger("uvicorn.error")
+MIN_SESSION_SEC = 31 * 60  # Checkout の期限は作成から30分以上先（Stripe の制約）
+
+
+class Closed(Exception):
+    """操作できる時期・状態ではない（文はそのまま画面に出す）。"""
+
+
+class StripeFailed(Exception):
+    """Stripe に届かなかった・断られた（DB は変えていない）。"""
+
+
+def adopt_early_signups():
+    """この機能が入る前（ENROLL_FROM 以降）に登録した人にも、次に開いたときに選択の画面を出す（起動時に1回）。"""
+    now = time.time()
+    raw = (quota.setting("signup_free_until") or "").strip()
+    try:
+        t1, start = quota.day_start_ts(raw, 1), quota.day_start_ts((quota.setting("free_period_end") or "").strip(), 1)
+    except ValueError:
+        return 0
+    if now >= start:
+        return 0
+    ids = db.users_without_enrollment(quota.day_start_ts(quota.ENROLL_FROM), t1)
+    for uid in ids:
+        db.start_enrollment(uid, start)
+        db.audit(None, "enroll.adopt", f"user:{uid}", None)
+    if ids:
+        log.info("enroll: 先に登録していた %d 人を年内無料の対象にしました", len(ids))
+    return len(ids)
+
+
+def label(choice):
+    return f"チケット{quota.TICKET['count']}枚" if choice == "ticket" else quota.PLANS[choice]["label"]
+
+
+def price(choice):
+    return quota.TICKET["price"] if choice == "ticket" else quota.PLANS[choice]["price"]
+
+
+def _day(ts):
+    d = datetime.datetime.fromtimestamp(ts, quota.JST)
+    return f"{d.year}年{d.month}月{d.day}日"
+
+
+def view(user, now=None):
+    """画面用（対象でない人は None）。"""
+    now = time.time() if now is None else now
+    e = db.enrollment(user["id"])
+    if not e:
+        return None
+    return {"state": e["state"], "choice": e["choice"], "choice_label": label(e["choice"]) if e["choice"] else None,
+            "price": price(e["choice"]) if e["choice"] else None, "start_at": e["start_at"],
+            "free_last": e["start_at"] - 1, "registered_at": e["registered_at"], "now": now,
+            "editable": now < e["start_at"] and e["state"] != "started",
+            "needs_card": quota.needs_card(user, now)}
+
+
+def options(start_at):
+    return [{"key": k, "label": label(k), "price": price(k), "images": quota.PLANS[k]["images"],
+             "videos": quota.PLANS[k]["video_count_month"], "daily": quota.PLANS[k].get("daily"),
+             "video_len": quota.PLANS[k]["video_len"]} for k in quota.SALE] + [
+        dict(quota.TICKET, key="ticket", label=label("ticket"), expires_last=quota.ticket_expiry(start_at) - 1)]
+
+
+def _open_enrollment(user, now):
+    e = db.enrollment(user["id"])
+    if not e:
+        raise Closed("年内無料の対象ではありません")
+    if now >= e["start_at"] or e["state"] == "started":
+        raise Closed("変更できる期限が過ぎました。プランの画面から手続きしてください")
+    return e
+
+
+def _submit_text(choice, start_at):
+    day, yen = _day(start_at), f"{price(choice):,}円（税込）"
+    if choice == "ticket":
+        return (f"いまの請求は0円です。{day}に、このカードで{label(choice)} {yen}を1回だけ自動で購入します。"
+                f"{_day(start_at - 1)}までに取りやめれば請求しません。購入後の返金はありません。")
+    return (f"いまの請求は0円です。{day}に、このカードへ{label(choice)} {yen}を請求し、以後は毎月1日に自動で更新します。"
+            f"{_day(start_at - 1)}までに取りやめれば請求しません。請求後の返金はありません。")
+
+
+def checkout_url(user, choice, base):
+    """カード登録（Checkout・setup）。最終確認画面で同意したあとに呼ぶ。"""
+    now = time.time()
+    e = _open_enrollment(user, now)
+    if e["state"] == "ready":
+        raise Closed("カードは登録済みです。変えるときは「選んだものを変える」から進んでください")
+    if not billing._api():
+        return billing._skip("enroll", user)
+    cus = user.get("stripe_customer_id")
+    if not cus:
+        cus = billing._d(stripe.Customer.create(metadata={"user_id": str(user["id"]), "app": "face-mosaic"},
+                                                idempotency_key=f"fm-customer-{user['id']}"))["id"]
+        db.update_user(user["id"], stripe_customer_id=cus)
+    meta = {"kind": "enroll", "user_id": str(user["id"]), "choice": choice}
+    s = billing._d(stripe.checkout.Session.create(
+        mode="setup", allowed_payment_method_types=["card"], stripe_version=billing.CHECKOUT_API_VERSION, customer=cus, client_reference_id=str(user["id"]), metadata=meta,
+        setup_intent_data={"metadata": meta}, locale="ja",
+        custom_text={"submit": {"message": _submit_text(choice, e["start_at"])}},
+        expires_at=int(max(now + MIN_SESSION_SEC, min(now + 86000, e["start_at"]))),
+        success_url=base + "/start?done=1", cancel_url=base + "/start?back=" + choice))
+    db.audit(user["id"], "enroll.consent", f"user:{user['id']}",
+             json.dumps({"choice": choice, "price": price(choice), "start_at": e["start_at"], "session": s["id"]}))
+    return s["url"]
+
+
+# ---------------------------------------------------------------- 購読（無料期間つき）を作る・変える・消す
+
+SUB_CLEARED = {"stripe_subscription_id": None, "sub_status": None, "stripe_price_plan": None, "current_period_end": None,
+               "cancel_at_period_end": 0, "past_due_since": None, "pending_plan": None, "pending_hq": None}
+
+
+def _stop_sub(sub_id):
+    """無料期間中の購読を消す（請求は起きない）。すでに無い・消えているものは済みとして扱う。"""
+    try:
+        stripe.Subscription.cancel(sub_id, prorate=False, invoice_now=False)
+    except stripe.InvalidRequestError as err:
+        if getattr(err, "code", "") != "resource_missing":
+            raise
+
+
+def _apply_choice(user, e, choice, now):
+    """選んだものを Stripe と DB に反映（請求は起きない）。billing.LOCK の中で呼ぶ。"""
+    sub_id = user.get("stripe_subscription_id")
+    if choice == "ticket":
+        if sub_id:
+            _stop_sub(sub_id)
+        db.update_user(user["id"], plan="free", hq=0, **SUB_CLEARED)
+        return
+    pid, started = billing.price_ids()[choice], False
+    meta = {"kind": "enroll", "user_id": str(user["id"]), "plan": choice}
+    if sub_id:
+        sub = billing._d(stripe.Subscription.retrieve(sub_id))
+        item = billing._items(sub)[0]
+        if (item.get("price") or {}).get("id") != pid:
+            stripe.Subscription.modify(sub_id, items=[{"id": item["id"], "price": pid}], proration_behavior="none",
+                                       metadata=meta)
+    else:
+        params = {"customer": user["stripe_customer_id"], "items": [{"price": pid, "quantity": 1}], "metadata": meta,
+                  "off_session": True}
+        if now < e["start_at"]:
+            params["trial_end"] = int(e["start_at"])
+        # 途中で落ちてもう一度来たときに購読を2つ作らない（反映が済むと updated_at が変わる）
+        key = f"fm-enroll-{user['id']}-{choice}-{e['updated_at']:.3f}" + ("" if "trial_end" in params else "-now")
+        sub = billing._d(stripe.Subscription.create(**params, idempotency_key=key))
+        sub_id, started = sub["id"], sub.get("status") == "active"
+    db.update_user(user["id"], **dict(SUB_CLEARED, plan=choice, hq=0, launch_price=0, stripe_subscription_id=sub_id,
+                                      sub_status="active" if started else "trialing", stripe_price_plan=pid,
+                                      current_period_end=e["start_at"]))
+
+
+def on_session_completed(s, completed_at):
+    """Webhook（checkout.session.completed・mode=setup・kind=enroll）: 保存したカードを既定にして、選んだものを反映する。"""
+    meta = s.get("metadata") or {}
+    uid, choice = str(meta.get("user_id") or ""), meta.get("choice")
+    if not uid.isdigit() or choice not in quota.ENROLL_CHOICES:
+        log.warning("enroll: 内容が読めないカード登録 %s", s.get("id"))
+        return
+    with billing.LOCK:
+        now = time.time()
+        user, e = db.get_user(int(uid)), db.enrollment(int(uid))
+        if not user or not e or e["stripe_session_id"] == s["id"]:
+            return
+        si = billing._d(stripe.SetupIntent.retrieve(billing._id(s.get("setup_intent"))))
+        pm = billing._id(si.get("payment_method"))
+        if si.get("status") != "succeeded" or not pm:
+            log.warning("enroll: カード登録が完了していません user=%s", uid)
+            return
+        if user["status"] != "active" or (completed_at or now) >= e["start_at"] or e["state"] == "started":
+            # 退会後・無料期間が終わってからの登録には自動の請求を付けない
+            _forget_cards(user)
+            discord.alert(f"カード登録を反映しませんでした（退会済み か 期限後）: {discord.who(user)}")
+            return
+        stripe.Customer.modify(user["stripe_customer_id"], invoice_settings={"default_payment_method": pm})
+        _apply_choice(user, e, choice, now)
+        db.update_enrollment(user["id"], state="ready", choice=choice, stripe_session_id=s["id"], registered_at=now,
+                             canceled_at=None)
+    db.audit(None, "enroll.ready", f"user:{uid}", json.dumps({"choice": choice}))
+    discord.usage(f"カード登録: {discord.who(user)} 1/1 から {label(choice)}")
+    notify.push_user("enroll", db.get_user(user["id"]), text=(
+        f"カードの登録が終わりました。{billing._md(e['start_at'] - 1)}まで無料で使えます。{_start_text(choice, e['start_at'])}"
+        f"取りやめ・変更は{billing._md(e['start_at'] - 1)}までできます。"))
+
+
+def _start_text(choice, start_at):
+    if choice == "ticket":
+        return f"{billing._md(start_at)}に{label(choice)}（{price(choice)}円）を1回だけ自動で購入します。"
+    return f"{billing._md(start_at)}に{label(choice)}（月{price(choice)}円）が始まり、以後は毎月1日に自動で更新します。"
+
+
+def change(user, choice):
+    """選んだものを変える（カードはそのまま・請求なし）。"""
+    with billing.LOCK:
+        now = time.time()
+        user = db.get_user(user["id"])
+        e = _open_enrollment(user, now)
+        if e["state"] != "ready":
+            raise Closed("カードの登録が終わってから変えられます")
+        if e["choice"] == choice:
+            return
+        if not billing._api():
+            raise StripeFailed()
+        try:
+            _apply_choice(user, e, choice, now)
+        except stripe.StripeError as err:
+            log.warning("enroll 変更失敗 user=%s: %s", user["id"], type(err).__name__)
+            raise StripeFailed() from err
+        db.update_enrollment(user["id"], choice=choice, state="ready")
+    db.audit(user["id"], "enroll.change", f"user:{user['id']}", json.dumps({"from": e["choice"], "to": choice}))
+    discord.usage(f"1/1 からの使い方を変更: {discord.who(user)} {label(e['choice'])} → {label(choice)}")
+    notify.push_user("enroll", db.get_user(user["id"]), text=f"1月1日からの使い方を変えました。{_start_text(choice, e['start_at'])}")
+
+
+def _forget_cards(user):
+    """保存したカードを Stripe から外す。失敗しても取りやめは成立している（購読はもう無い）ので、知らせるだけ。"""
+    if not user.get("stripe_customer_id"):
+        return
+    try:
+        pms = billing._d(stripe.PaymentMethod.list(customer=user["stripe_customer_id"], type="card"))
+        for pm in pms.get("data") or []:
+            stripe.PaymentMethod.detach(pm["id"])
+    except stripe.StripeError as err:
+        log.warning("enroll カードを外せませんでした user=%s: %s", user["id"], type(err).__name__)
+        discord.alert(f"取りやめた人のカードを外せませんでした（請求は起きません）: {discord.who(user)}")
+
+
+def cancel(user):
+    """取りやめる: 1/1 に何も請求しない。無料期間の終わりまではそのまま使える。"""
+    with billing.LOCK:
+        user = db.get_user(user["id"])
+        e = _open_enrollment(user, time.time())
+        if e["state"] != "ready":
+            raise Closed("取りやめるものがありません")
+        if not billing._api():
+            raise StripeFailed()
+        if user.get("stripe_subscription_id"):
+            try:
+                _stop_sub(user["stripe_subscription_id"])
+            except stripe.StripeError as err:
+                log.warning("enroll 取りやめ失敗 user=%s: %s", user["id"], type(err).__name__)
+                raise StripeFailed() from err
+        _mark_canceled(user)
+    _forget_cards(user)
+    db.audit(user["id"], "enroll.cancel", f"user:{user['id']}", json.dumps({"choice": e["choice"]}))
+    discord.usage(f"1/1 からの自動移行を取りやめ: {discord.who(user)}（{label(e['choice'])}）")
+    notify.push_user("enroll", db.get_user(user["id"]), text=(
+        f"1月1日からの{label(e['choice'])}を取りやめました。1月1日に請求はありません。"
+        f"{billing._md(e['start_at'] - 1)}までは、このまま無料で使えます。"))
+
+
+def _mark_canceled(user):
+    db.update_user(user["id"], plan="free", hq=0, **SUB_CLEARED)
+    db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
+
+
+def on_sub_deleted(user):
+    """無料期間中に購読が消えた（取りやめ・変更の途中・運営が Stripe で消した）→ 退会ではなく取りやめ扱い。扱ったら True。"""
+    e = db.enrollment(user["id"])
+    if not e or e["state"] != "ready" or time.time() >= e["start_at"]:
+        return False
+    _mark_canceled(user)
+    db.audit(None, "enroll.sub_deleted", f"user:{user['id']}", None)
+    return True
+
+
+def close(user):
+    """退会するとき: 登録を終わらせてカードを外す（購読の解約は withdraw_user がする）。"""
+    e = db.enrollment(user["id"])
+    if not e or e["state"] != "ready":
+        return
+    db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
+    if billing._api():
+        _forget_cards(user)

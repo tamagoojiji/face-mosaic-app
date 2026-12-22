@@ -1,0 +1,246 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>1月1日からの使い方｜顔モザイク</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+.pick{border:0;margin:0;padding:0;min-width:0;display:flex;flex-direction:column;gap:var(--s3)}
+.pick legend{font-weight:700;padding:0;margin:0 0 var(--s3)}
+.pl{display:grid;grid-template-columns:22px 1fr;gap:var(--s1) var(--s3);padding:var(--s4);border:1.5px solid var(--line);border-radius:var(--radius);background:var(--paper);cursor:pointer}
+.pl input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--pri)}
+.pl:has(input:checked){border-color:var(--pri);background:var(--pri-soft)}
+.pl .hd{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 var(--s2)}
+.pl .nm{font-weight:700;font-size:18px}
+.pl .yen{font-weight:700;font-size:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pl .bd{grid-column:2;font-size:15px}
+.pl .bd span{display:block;word-break:auto-phrase}
+.pl .per{color:var(--sub);font-size:14px}
+.facts{margin:var(--s4) 0 0;border-top:1px solid var(--line)}
+.facts dt{font-size:14px;font-weight:700;color:var(--sub);padding:var(--s3) 0 0}
+.facts dd{margin:0;padding:2px 0 var(--s3);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.facts dd div{word-break:auto-phrase}
+.facts .big{font-size:18px;font-weight:700}
+.acts{margin:var(--s5) 0 0;padding-bottom:calc(var(--s5) + env(safe-area-inset-bottom))}
+.legal-in{font-size:14px;margin:var(--s4) 0 0}
+.edit{margin-top:var(--s6)}
+</style>
+</head><body>
+<div class="bar"><span class="brand" id="brand">顔モザイク</span><a class="back" href="/home" id="home" aria-label="ホームに戻る" hidden>‹ ホーム</a><a class="end" href="/settings">設定</a></div>
+<main class="wrap">
+  <p class="err" id="err" role="alert" hidden></p>
+
+  <section id="choose" hidden>
+    <ol class="steps" data-new><li class="on">1 選ぶ</li><li>2 確かめる</li><li>3 カード登録</li></ol>
+    <h1 id="ch">1月からの使い方を選んでください</h1>
+    <p class="lead" id="clead"></p>
+    <form id="cf" novalidate>
+      <fieldset class="pick" id="opts"><legend>使い方（1つ選ぶ）</legend></fieldset>
+      <div class="stack acts">
+        <button class="btn btn-pri" type="submit" id="next" disabled>金額と条件を確かめる</button>
+        <p class="note" id="nhint">1つ選ぶと押せるようになります。まだ申し込みにはなりません。</p>
+        <button class="btn btn-ter" type="button" id="keep" hidden>変えずに戻る</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="confirm" hidden>
+    <ol class="steps" data-new><li class="done">1 選ぶ</li><li class="on">2 確かめる</li><li>3 カード登録</li></ol>
+    <h1 tabindex="-1" id="cfh">この内容でよいか確かめてください</h1>
+    <dl class="facts" id="facts"></dl>
+    <p class="legal-in">くわしい条件: <a href="/legal/terms" target="_blank" rel="noopener">利用規約</a>・<a href="/legal/tokushoho" target="_blank" rel="noopener">特定商取引法に基づく表記</a></p>
+    <div class="stack acts">
+      <button class="btn btn-pri" type="button" id="go"></button>
+      <p class="note" id="ghint"></p>
+      <p class="err" id="gerr" role="alert" hidden></p>
+      <button class="btn btn-ter" type="button" id="re">選び直す</button>
+    </div>
+  </section>
+
+  <section id="wait" hidden>
+    <h1>カードの登録を確かめています</h1>
+    <p class="lead" id="wlead" role="status"></p>
+    <div class="stack" id="wacts" hidden>
+      <button class="btn btn-sec" type="button" id="wre">もう一度確かめる</button>
+      <button class="btn btn-ter" type="button" id="wback">選ぶ画面に戻る</button>
+    </div>
+  </section>
+
+  <section id="ready" hidden>
+    <p class="ok" id="okmsg" role="status" hidden></p>
+    <h1 id="rh"></h1>
+    <p class="lead" id="rlead"></p>
+    <a class="btn btn-pri" href="/home" id="use">動画・写真を送りに行く</a>
+    <a class="btn btn-ter" href="/manual/quick" id="how" style="margin-top:var(--s3)">使い方の説明書を見る</a>
+    <dl class="facts" id="rfacts" style="margin-top:var(--s5)"></dl>
+    <div class="stack edit" id="edit">
+      <button class="btn btn-sec" type="button" id="chg">選んだものを変える</button>
+      <button class="btn btn-danger" type="button" id="stop">1月1日からの自動の請求を取りやめる</button>
+    </div>
+    <section class="notice plain" id="ask" aria-labelledby="askh" style="margin-top:var(--s6)" hidden>
+      <h2 id="askh" tabindex="-1" style="margin:0 0 var(--s2);font-size:16px">取りやめますか？</h2>
+      <p id="askt" style="margin:0 0 var(--s4)"></p>
+      <div class="stack">
+        <button class="btn btn-danger" type="button" id="doit">取りやめる（1月1日に請求しない）</button>
+        <button class="btn btn-ter" type="button" id="no">取りやめずに戻る</button>
+      </div>
+    </section>
+    <p class="err" id="rerr" role="alert" hidden></p>
+    <div style="height:var(--s6)"></div>
+  </section>
+</main>
+<script src="/static/common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const yen = n => n.toLocaleString('ja-JP') + '円';
+// 日付は端末の地域でなく日本時間で出す
+const jst = (ts, o) => new Intl.DateTimeFormat('ja-JP', Object.assign({ timeZone: 'Asia/Tokyo' }, o)).format(new Date(ts * 1000));
+const md = ts => jst(ts, { month: 'long', day: 'numeric' });
+const full = ts => jst(ts, { year: 'numeric', month: 'long', day: 'numeric' }) + '（' + jst(ts, { weekday: 'short' }) + '）';
+const q = new URLSearchParams(location.search);
+const mem = { get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { } } };
+let E = null, pick = null;
+const opt = k => E.options.find(o => o.key === k);
+function show(id) { ['choose', 'confirm', 'wait', 'ready'].forEach(s => $(s).hidden = s !== id); window.scrollTo(0, 0); }
+function what(o) {
+  if (o.key === 'ticket') return ['写真1枚に' + o.image + '枚、動画1本に' + o.video + '枚使います', '期限は ' + full(o.expires_last) + 'まで', '（付いた日から' + o.days + '日）'];
+  if (o.daily) return ['月の枚数・本数の上限なし', '1日の上限は 写真' + o.daily.images + '枚・動画' + o.daily.videos + '本・動画の合計' + o.daily.video_sec / 60 + '分'];
+  return ['写真 月' + o.images + '枚・動画 月' + o.videos + '本'];
+}
+function per(o) {
+  if (o.key === 'ticket') return '動画1本あたり' + yen(o.price / o.count * o.video) + '。続けての請求はありません';
+  return o.videos ? '動画1本あたり' + yen(o.price / o.videos) + '（月' + o.videos + '本送ったとき）' : '毎月たくさん送る人向け';
+}
+const priceText = o => (o.key === 'ticket' ? '' : '月') + yen(o.price);
+function line(t, c) { const s = document.createElement('span'); s.textContent = t; if (c) s.className = c; return s; }
+
+function choose() {
+  const again = E.state !== 'need_card', chg = E.state === 'ready';
+  document.querySelectorAll('[data-new]').forEach(x => x.hidden = chg);
+  $('ch').textContent = chg ? md(E.start_at) + 'からの使い方を変える' : '1月からの使い方を選んでください';
+  $('clead').textContent = chg ? 'いま選んでいるのは ' + E.choice_label + ' です。変えても、' + md(E.free_last) + 'までは無料のままです。'
+    : md(E.free_last) + 'まで無料で、枚数と本数の上限なく使えます。' + (again ? '' : '使い始めるために、' + md(E.start_at) + 'からの使い方を選んで、カードを登録してください。') + 'カードを登録しただけでは請求しません。';
+  $('keep').hidden = !again;
+  $('opts').querySelectorAll('label').forEach(x => x.remove());
+  for (const o of E.options) {
+    const l = document.createElement('label'); l.className = 'pl';
+    const i = document.createElement('input'); i.type = 'radio'; i.name = 'c'; i.value = o.key; i.checked = o.key === pick;
+    const h = document.createElement('div'); h.className = 'hd'; h.append(line(o.label, 'nm'), line(priceText(o), 'yen'));
+    const b = document.createElement('div'); b.className = 'bd'; b.append(...what(o).map(t => line(t)), line(per(o), 'per'));
+    l.append(i, h, b); $('opts').append(l);
+  }
+  sync(); show('choose');
+}
+function sync() {
+  const c = document.querySelector('input[name=c]:checked'); pick = c ? c.value : null;
+  const same = E.state === 'ready' && pick === E.choice;
+  $('next').disabled = !pick || same;
+  $('nhint').textContent = same ? 'いま選んでいるものと同じです。ほかを選ぶと押せるようになります。' : pick ? 'まだ申し込みにはなりません。' : '1つ選ぶと押せるようになります。まだ申し込みにはなりません。';
+}
+function facts(el, rows) {
+  el.replaceChildren(...rows.flatMap(([k, ...v]) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k;
+    v.forEach((t, i) => { const d = document.createElement('div'); d.textContent = t; if (i === 0) d.className = 'big'; dd.append(d); });
+    return [dt, dd];
+  }));
+}
+function rows(o) {
+  const t = o.key === 'ticket', st = full(E.start_at), last = full(E.free_last);
+  return [
+    ['選んだもの', o.label + '（' + priceText(o) + '・税込）', ...what(o), '動画は1本3分まで'],
+    [last + 'まで', '無料（0円）', '枚数と本数の上限なく使えます。'],
+    [st, yen(o.price) + '（税込）を自動で請求', '登録したカードでお支払いいただきます。'],
+    t ? ['そのあと', '自動で買うのはこの1回だけ', '足りなくなったら、そのつど自分で買います。']
+      : ['そのあと', '毎月1日に ' + yen(o.price) + '（税込）を自動で請求', '解約するまで、1か月ごとに自動で更新します。'],
+    ['取りやめ・変更の期限と方法', last + 'まで', '設定の「1月1日からの使い方」から取りやめると、1円も請求しません。取りやめても ' + md(E.free_last) + 'までは無料で使えます。'],
+    t ? ['使わなかった分', '期限が過ぎると使えなくなります', '期限が切れた分の返金はありません。']
+      : ['始まったあとの解約', '次の更新日の前日まで使えます', '例: 1月10日に解約すると、1月31日まで使えます。', '更新日からの請求はありません。解約は設定からできます。'],
+    ['返金', 'お支払いのあとの返金はありません', t ? '処理できなかったときは、使った枚数を戻します。' : '途中で解約しても、日割りの返金はありません。'],
+  ];
+}
+function confirmView() {
+  const o = opt(pick), t = o.key === 'ticket', chg = E.state === 'ready', d = md(E.start_at);
+  document.querySelectorAll('[data-new]').forEach(x => x.hidden = chg);
+  facts($('facts'), rows(o));
+  // 日付や金額の途中で折り返さないよう、意味の区切りで分ける
+  const act = chg ? (t ? [d + 'に' + yen(o.price) + 'で', 'チケットを買う内容に変える'] : [d + 'から月' + yen(o.price) + 'の', '内容に変える'])
+    : ['カードを登録して、', t ? d + 'に' + yen(o.price) + 'でチケットを買う' : d + 'から月' + yen(o.price) + 'で始める'];
+  const lb = document.createElement('span'); lb.append(...act.map(x => line(x, 'nw')).flatMap((x, n) => n ? [document.createElement('wbr'), x] : [x]));
+  $('go').replaceChildren(lb);
+  $('go').disabled = !E.stripe_ready;
+  $('ghint').textContent = !E.stripe_ready ? 'カード登録の受付は準備中です。少し時間をおいて開き直してください。'
+    : chg ? '登録したカードはそのまま使います。いまの請求は0円です。' : '次に、決済サービス Stripe のカード登録画面が開きます。いまの請求は0円です。';
+  $('gerr').hidden = true; show('confirm'); $('cfh').focus({ preventScroll: true });
+}
+function ready(msg) {
+  const c = E.state === 'canceled', past = !E.editable;
+  $('home').hidden = false; $('brand').hidden = true;
+  $('okmsg').textContent = msg || ''; $('okmsg').hidden = !msg;
+  $('ask').hidden = $('rerr').hidden = true;
+  $('rfacts').hidden = c || past;
+  if (c || !E.choice) {
+    $('rh').textContent = past ? '無料の期間は終わりました' : md(E.start_at) + 'からの請求はありません';
+    $('rlead').textContent = past ? '続けて使うときは、ホームからプランかチケットを選んでください。' : '自動の請求は取りやめ済みです。' + md(E.free_last) + 'までは、このまま無料で使えます。';
+  } else {
+    $('rh').textContent = past ? E.choice_label + 'を選んでいます' : md(E.free_last) + 'まで無料で使えます';
+    $('rlead').textContent = past ? '契約の状態は「設定」で確かめられます。' : md(E.start_at) + 'から ' + E.choice_label + ' に自動で移ります。';
+    if (!past) facts($('rfacts'), rows(opt(E.choice)));
+  }
+  $('edit').hidden = past;
+  $('chg').textContent = c ? md(E.start_at) + 'からの使い方を選び直す' : '選んだものを変える';
+  $('stop').hidden = c;
+  show('ready');
+}
+function begin() { if (E.state === 'need_card' && E.editable) choose(); else ready(); }
+async function load() { E = await api('/api/enroll'); }
+async function waitDone() {
+  show('wait'); $('wacts').hidden = true; $('wlead').textContent = '数秒で終わります。この画面を開いたままお待ちください。';
+  const before = Number(mem.get('enrollAt') || 0);
+  for (let i = 0; i < 20; i++) {
+    try { await load(); } catch (e) { if (e.message === '401') return; }
+    if (E && E.state === 'ready' && (E.registered_at || 0) >= before) { history.replaceState(null, '', '/start'); ready('カードの登録が終わりました'); return; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  $('wlead').textContent = 'まだ確認できていません。登録が済んでいれば、少し待つと反映されます。いま請求は発生していません。';
+  $('wacts').hidden = false;
+}
+$('opts').addEventListener('change', sync);
+$('cf').addEventListener('submit', ev => { ev.preventDefault(); if (pick) { confirmView(); history.pushState({ v: 'confirm' }, ''); } });
+$('re').addEventListener('click', () => { if (history.state && history.state.v === 'confirm') history.back(); else choose(); });
+window.addEventListener('popstate', () => { if (E && !$('confirm').hidden) choose(); });
+$('keep').addEventListener('click', () => ready());
+$('chg').addEventListener('click', () => { pick = E.state === 'ready' ? E.choice : null; choose(); });
+$('wre').addEventListener('click', waitDone);
+$('wback').addEventListener('click', () => { history.replaceState(null, '', '/start'); location.reload(); });
+$('go').addEventListener('click', async () => {
+  $('gerr').hidden = true; $('go').disabled = $('re').disabled = true;
+  try {
+    if (E.state === 'ready') { E = await post('/api/enroll/change', { choice: pick }); ready('変えました。いまの請求はありません'); }
+    else {
+      mem.set('enrollAt', String(E.now));
+      const r = await post('/api/enroll/checkout', { choice: pick }); location.href = r.url; return;
+    }
+  } catch (e) { $('gerr').textContent = e.message; $('gerr').hidden = false; }
+  $('go').disabled = $('re').disabled = false;
+});
+$('stop').addEventListener('click', () => {
+  $('askt').textContent = md(E.start_at) + 'からの' + E.choice_label + 'をやめて、登録したカードも外します。1円も請求しません。' + md(E.free_last) + 'までは、このまま無料で使えます。';
+  $('ask').hidden = false; $('edit').hidden = true; $('askh').focus();
+});
+$('no').addEventListener('click', () => { $('ask').hidden = true; $('edit').hidden = false; });
+$('doit').addEventListener('click', async () => {
+  $('rerr').hidden = true; $('doit').disabled = $('no').disabled = true;
+  try { E = await post('/api/enroll/cancel'); ready('取りやめました'); }
+  catch (e) { $('rerr').textContent = e.message; $('rerr').hidden = false; }
+  $('doit').disabled = $('no').disabled = false;
+});
+window.addEventListener('pageshow', ev => { if (ev.persisted) location.reload(); });  // 決済サービスの画面からブラウザの「戻る」で戻ったとき
+(async () => {
+  if (q.get('done') === '1') { waitDone(); return; }
+  try { await load(); } catch (e) { $('err').textContent = e.message; $('err').hidden = false; return; }
+  const b = q.get('back');
+  if (b && opt(b) && E.state !== 'ready' && E.editable) { pick = b; history.replaceState(null, '', '/start'); choose(); return; }
+  begin();
+})();
+</script>
+</body></html>

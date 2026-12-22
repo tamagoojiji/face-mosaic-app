@@ -24,6 +24,8 @@ def _link(path):
 def message(kind, job, reason=None, text=None, link=None):
     if kind in ("plan_changed", "cancel_requested", "cancel_resumed", "subscribed"):
         return text + _link("/settings")
+    if kind == "enroll":  # 年内無料の人のカード登録・変更・取りやめ
+        return text + _link("/start")
     if kind == "registered":  # 再登録でお試しが終わっている人だけ link="/plans"
         return text + _link(link or "/home")
     if kind == "withdrawn":  # 退会後は開ける画面がないのでリンクなし

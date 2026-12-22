@@ -7,6 +7,7 @@ import zoneinfo
 
 from .. import config, db
 
+# 旧プラン（image・video_a・video_b）は新規に売らない。すでに付いている人はそのまま使える。
 # price = リリース記念価格（期限までの申し込み・続けている間ずっと）、regular_price = 定価。None = 無制限。video_sec_month=0 かつ video_count_month=0 は「動画なし」
 PLANS = {
     "free": {"label": "無料", "price": 0, "regular_price": 0, "video_sec_month": 0, "video_count_month": 1, "video_len": 180,
@@ -17,12 +18,27 @@ PLANS = {
                 "images": 100, "quality": "1080p・30fps"},
     "video_b": {"label": "動画B", "price": 1480, "regular_price": 1980, "video_sec_month": 5400, "video_count_month": None, "video_len": 180,
                 "images": None, "quality": "1080p・30fps"},
+    "standard": {"label": "スタンダード", "price": 300, "regular_price": 300, "video_sec_month": None, "video_count_month": 10,
+                 "video_len": 180, "images": 50, "quality": "1080p・30fps"},
+    # daily = 1日の上限（日本時間 0:00 で切り替え）。月の上限は無し
+    "premium": {"label": "プレミアム", "price": 500, "regular_price": 500, "video_sec_month": None, "video_count_month": None,
+                "video_len": 180, "images": None, "quality": "1080p・30fps",
+                "daily": {"images": 100, "videos": 20, "video_sec": 1800}},
 }
 JST = zoneinfo.ZoneInfo("Asia/Tokyo")
-PLAN_ORDER = ("free", "image", "video_a", "video_b")
-PAID = ("image", "video_a", "video_b")
-# 高画質オプション（月＋500円・動画A/Bだけ）。解析は 1080p・30fps のまま、書き出しだけ元の解像度・fps（HDR は SDR に変換）
-HQ_OPTION = {"label": "高画質オプション", "price": 500, "plans": ("video_a", "video_b"),
+PLAN_ORDER = ("free", "image", "video_a", "video_b", "standard", "premium")
+LEGACY = ("image", "video_a", "video_b")
+SALE = ("standard", "premium")  # 新規に申し込めるプラン（記念価格／定価の区別なし）
+PAID = LEGACY + SALE
+# チケット（買い切り）。有効期限の日数はここだけで変える（規約・説明書の表示は main._render がこの値を差し込む）。
+# 180日を超えると資金決済法の前払式支払手段にあたるおそれがあるので、延ばすときは先に確認する
+TICKET_VALID_DAYS = 90
+TICKET = {"count": 10, "price": 200, "days": TICKET_VALID_DAYS, "image": 1, "video": 3}
+# 年内無料の人が登録のときに選ぶもの（1/1 から自動で移る先）
+ENROLL_CHOICES = SALE + ("ticket",)
+ENROLL_FROM = "2026-12-23"  # この日（日本時間）以降の登録者が対象。それより前からのテスターには求めない
+# 高画質オプション（月＋500円・下のプランだけ）。解析は 1080p・30fps のまま、書き出しだけ元の解像度・fps（HDR は SDR に変換）
+HQ_OPTION = {"label": "高画質オプション", "price": 500, "plans": ("video_a", "video_b", "standard", "premium"),
              "quality": "元の解像度と fps で書き出し", "note": "HDR は通常の色（SDR）に変換して書き出し"}
 SETTING_DEFAULTS = {"launch_price_until": "",  # リリース記念価格の申し込み期限（YYYY-MM-DD・その日を含む・空=記念価格なし）
                     "campaign_on": "0", "campaign_from": "", "campaign_to": "",
@@ -35,6 +51,11 @@ SETTING_DEFAULTS = {"launch_price_until": "",  # リリース記念価格の申�
                     "mosaic_default": "block",  # block（ブロック粗め）| glass（すりガラス）
                     "signup_remaining": "",  # 新規登録の残り枠（空=制限なし・登録のたびに1減る・0で受付停止）
                     "signup_tester_days": "0",  # 新規登録した人をテスターにする日数（登録日を含む・0=通常の登録）
+                    # 年内無料: signup_free_until までに登録した人は free_period_end まで無料（どちらもその日を含む）。
+                    # signup_free_until が空なら使わない。過ぎたら通常登録（signup_tester_days より優先）
+                    "signup_free_until": "2026-12-25", "free_period_end": "2026-12-31",
+                    "signup_free_rejoin": "1",  # 退会した人の登録し直しも年内無料に含める 1=含める / 0=含めない
+                    "billing_start": "",  # 手動の購入・新規の申し込みを受け付け始める日（日本時間 0:00・空=受け付けない）
                     "notify_done": "1"}  # 完成（できました）の LINE 通知 1=送る / 0=送らない
 
 
@@ -73,6 +94,46 @@ def signup_tester_days():
         return max(0, int(setting("signup_tester_days")))
     except (TypeError, ValueError):
         return 0
+
+
+def day_start_ts(date_str, plus_days=0):
+    """"YYYY-MM-DD"（＋plus_days 日）→ 日本時間 0:00 の epoch。形式不正は ValueError。"""
+    d = datetime.date.fromisoformat(date_str) + datetime.timedelta(days=plus_days)
+    return datetime.datetime(d.year, d.month, d.day, tzinfo=JST).timestamp()
+
+
+def _date_setting(key):
+    return (setting(key) or "").strip()
+
+
+def enroll_window(now=None):
+    """いま登録した人が年内無料の対象なら、有料が始まる時刻（無料の最終日の翌日 0:00 JST）。対象外は None。"""
+    now = time.time() if now is None else now
+    until, end = _date_setting("signup_free_until"), _date_setting("free_period_end")
+    if not until or not end:
+        return None
+    try:
+        if now >= day_start_ts(until, 1):
+            return None
+        start = day_start_ts(end, 1)
+    except ValueError:  # 書き間違いで無料を広げない
+        return None
+    return start if now < start else None
+
+
+def billing_open(now=None):
+    """手動の購入・新規の申し込みを受け付けるか（開始日の日本時間 0:00 から。空・不正は受け付けない）。"""
+    raw = _date_setting("billing_start")
+    try:
+        return bool(raw) and (time.time() if now is None else now) >= day_start_ts(raw)
+    except ValueError:
+        return False
+
+
+def ticket_expiry(now=None):
+    """付いた日から TICKET_VALID_DAYS 日後の日の終わり（翌日 0:00 JST）。"""
+    d = datetime.datetime.fromtimestamp(time.time() if now is None else now, JST).date()
+    return day_start_ts(d.isoformat(), TICKET_VALID_DAYS + 1)
 
 
 def default_style():
@@ -154,7 +215,7 @@ def limits(user):
         p.update(campaign=True, images=int(setting("campaign_images") or 10),
                  video_count_month=int(setting("campaign_videos") or 3))
     if p["tester"]:
-        p.update(campaign=False, images=None, video_sec_month=None, video_count_month=None)
+        p.update(campaign=False, images=None, video_sec_month=None, video_count_month=None, daily=None)
     p["video_allowed"] = bool(p["video_len"]) and (p["video_sec_month"] != 0 or p["video_count_month"] != 0)
     p["video_len"] = min(p["video_len"], config.MAX_VIDEO_SEC) if p["video_allowed"] else 0
     return p
@@ -175,15 +236,26 @@ def status(user):
 
 
 BLOCKED_MSG = {"trial_expired": "お試し期間が終わりました。プランを選ぶと続けて使えます",
-               "past_due": "お支払いの確認ができていません。支払い方法を更新してください"}
+               "past_due": "お支払いの確認ができていません。支払い方法を更新してください",
+               "card_required": "使い方を選んでカードを登録すると使えます。ホームを開くと続きから進めます"}
+
+
+def needs_card(user, now=None):
+    """年内無料の人で、カードの登録がまだか（一度登録して取りやめた人は年内そのまま使える）。"""
+    if user.get("role") == "admin" or not user.get("id"):
+        return False
+    e = db.enrollment(user["id"])
+    return bool(e) and e["state"] == "need_card" and (time.time() if now is None else now) < e["start_at"]
 
 
 def blocked(user, now=None):
-    """利用停止の理由: "trial_expired"（お試し期限切れ）| "past_due"（決済失敗の猶予中）| None。"""
+    """利用停止の理由: "trial_expired"（お試し期限切れ）| "past_due"（決済失敗の猶予中）| "card_required"（カード未登録）| None。"""
     if user.get("role") == "admin":
         return None
     if user.get("sub_status") == "past_due":
         return "past_due"
+    if needs_card(user, now):
+        return "card_required"
     t = user.get("trial_ends_at")
     if (user.get("plan") or "free") == "free" and user.get("line_user_id") and t is not None \
             and t < (now or time.time()) and not is_tester(user, now):

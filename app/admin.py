@@ -285,7 +285,7 @@ async def api_user_update(request: Request, uid: int):
     if new["plan"] not in quota.PLANS:
         raise HTTPException(400, "プランを選び直してください")
     if new["hq"] and new["plan"] not in quota.HQ_OPTION["plans"]:
-        raise HTTPException(400, "高画質オプションは動画A・動画B のときだけ付けられます")
+        raise HTTPException(400, "高画質オプションは、このプランには付けられません")
     if new["role"] not in ROLES or new["status"] not in STATUSES:
         raise HTTPException(400, "権限・状態を選び直してください")
     if u["id"] == admin["id"] and (new["role"] != "admin" or new["status"] != "active"):

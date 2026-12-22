@@ -1,7 +1,7 @@
 """Stripe（月額サブスク・お試し後の契約・決済失敗）。DESIGN 2節「契約・解約・決済失敗の条件」。
 
-価格ID・ポータル設定IDは settings（stripe_price_image|video_a|video_b|hq・stripe_portal_config）。
-stripe_price_<plan> はリリース記念価格、stripe_price_<plan>_regular は定価（同じ商品に価格が2つ）。
+価格ID・ポータル設定IDは settings（stripe_price_standard|premium|hq|ticket・stripe_portal_config）。
+旧プラン（image・video_a・video_b）は stripe_price_<plan> がリリース記念価格、stripe_price_<plan>_regular が定価。
 鍵が空なら Stripe を呼ばずに billing(skip) を1行ログに出して None を返す（notify/discord と同じ流儀）。
 プラン変更・高画質の ON/OFF・解約はアプリ内で実行（ポータルはカード変更・請求履歴だけ）。
 """
@@ -9,6 +9,7 @@ stripe_price_<plan> はリリース記念価格、stripe_price_<plan>_regular �
 import datetime
 import json
 import logging
+import threading
 import time
 import zoneinfo
 
@@ -18,9 +19,14 @@ from .. import config, db
 from . import discord, notify, quota
 
 log = logging.getLogger("uvicorn.error")
-PRICE_KEYS = ("image", "video_a", "video_b", "hq")
+PRICE_KEYS = ("image", "video_a", "video_b", "hq", "standard", "premium", "ticket")
 REGULAR_KEYS = ("image", "video_a", "video_b")
 GRACE_SEC = 7 * 86400  # 決済失敗の猶予
+# カードだけに絞る Checkout で明示する API の版。この版で payment_method_types が廃止され allowed_payment_method_types に
+# 変わった。requirements.txt は版を固定していないので、入っている SDK の既定の版に左右されないように指定する
+CHECKOUT_API_VERSION = "2026-09-30.endive"
+# 契約の書き換え（Webhook・年内無料の変更と取りやめ・退会）は1件ずつ。app は1プロセス。同じスレッドの入れ子は可
+LOCK = threading.RLock()
 JST = zoneinfo.ZoneInfo("Asia/Tokyo")
 
 
@@ -54,12 +60,15 @@ def regular_price_ids():
 
 
 def ready():
-    """申し込みを受け付けられるか（鍵2つ＋価格ID 7つ＝記念価格4つ・定価3つ）。"""
-    return config.STRIPE_READY and all(price_ids().values()) and all(regular_price_ids().values())
+    """申し込み・カード登録を受け付けられるか（鍵2つ＋いま売っているものの価格ID）。旧プランの価格は要らない。"""
+    ids = price_ids()
+    return config.STRIPE_READY and all(ids[k] for k in (*quota.SALE, "hq", "ticket"))
 
 
 def price_for(user, plan):
     """この人がこのプランで払う価格ID（launch_price=1 か未契約で記念期間内なら記念価格、それ以外は定価）。"""
+    if plan in quota.SALE:  # 新しいプランは価格が1つだけ
+        return price_ids()[plan]
     return (price_ids() if quota.uses_launch(user) else regular_price_ids()).get(plan) or ""
 
 
@@ -104,7 +113,7 @@ def checkout_url(user, plan, hq, base):
     if not _api():
         return _skip("checkout", user)
     ids = price_ids()
-    launch = quota.uses_launch(user)
+    launch = quota.uses_launch(user) and plan not in quota.SALE
     items = [{"price": price_for(user, plan), "quantity": 1}]
     if hq:
         items.append({"price": ids["hq"], "quantity": 1})
@@ -317,11 +326,9 @@ def schedule_cancel(user):
 
 # ---------------------------------------------------------------- Webhook
 
-def _find_user(sub_id=None, customer_id=None):
-    u = db.user_by("stripe_subscription_id", sub_id) if sub_id else None
-    if not u and customer_id:
-        u = db.user_by("stripe_customer_id", customer_id)
-    return u
+def _find_user(sub_id):
+    """いまの購読の持ち主。顧客番号では探さない（終わった・差し替えた購読の遅れて届いた通知を、いまの契約に当てないため）。"""
+    return db.user_by("stripe_subscription_id", sub_id) if sub_id else None
 
 
 def apply_event(event, withdraw):
@@ -330,18 +337,26 @@ def apply_event(event, withdraw):
     返り値: 処理した type。同じ event_id の2回目は None（何もしない）。
     """
     eid, typ = event["id"], event["type"]
-    if db.billing_event_seen(eid):
-        log.info("billing 重複イベント %s %s", eid, typ)
-        return None
-    handler = HANDLERS.get(typ)
-    if handler:
-        handler(event["data"]["object"], withdraw)
-    db.add_billing_event(eid, typ)
+    with LOCK:
+        if db.billing_event_seen(eid):
+            log.info("billing 重複イベント %s %s", eid, typ)
+            return None
+        handler = HANDLERS.get(typ)
+        if handler:
+            handler(dict(event["data"]["object"], _event_at=event.get("created")), withdraw)
+        db.add_billing_event(eid, typ)
     return typ
 
 
 def _on_checkout(s, _withdraw):
     meta = s.get("metadata") or {}
+    if s.get("mode") == "setup":  # カードの保存だけ（年内無料の人）
+        if meta.get("kind") == "enroll":
+            from . import enroll
+            enroll.on_session_completed(s, s.get("_event_at"))
+        return
+    if s.get("mode") == "payment":
+        return
     uid = str(meta.get("user_id") or s.get("client_reference_id") or "")
     u = db.get_user(int(uid)) if uid.isdigit() else None
     if not u:
@@ -351,6 +366,7 @@ def _on_checkout(s, _withdraw):
     hq = 1 if meta.get("hq") == "1" and plan in quota.HQ_OPTION["plans"] else 0
     # 申し込み時点（Checkout を始めたとき）に記念期間内だったか。古いセッションは完了時点の期間で決める
     launch = (meta["launch"] == "1") if meta.get("launch") in ("0", "1") else quota.launch_active()
+    launch = launch and plan not in quota.SALE
     priced = dict(u, launch_price=1 if launch else 0, stripe_subscription_id=None)
     sub_id = _id(s.get("subscription"))
     period_end = None
@@ -370,7 +386,7 @@ def _on_checkout(s, _withdraw):
 
 
 def _on_sub_updated(sub, _withdraw):
-    u = _find_user(sub.get("id"), _id(sub.get("customer")))
+    u = _find_user(sub.get("id"))
     if not u:
         return
     cape = bool(sub.get("cancel_at_period_end"))
@@ -381,7 +397,9 @@ def _on_sub_updated(sub, _withdraw):
     elif st in ("past_due", "unpaid"):
         fields.update(sub_status="past_due", past_due_since=u["past_due_since"] or time.time())
     elif st in ("active", "trialing"):
-        fields["sub_status"] = "active"
+        fields["sub_status"] = st
+        if st == "active" and (db.enrollment(u["id"]) or {}).get("state") == "ready":  # 1/1 に無料期間が終わって始まった
+            db.update_enrollment(u["id"], state="started")
     plan, hq, plan_price = _plan_of(_items(sub))
     if plan:
         fields.update(plan=plan, hq=1 if hq and plan in quota.HQ_OPTION["plans"] else 0, stripe_price_plan=plan_price)
@@ -393,8 +411,11 @@ def _on_sub_updated(sub, _withdraw):
 
 
 def _on_sub_deleted(sub, withdraw):
-    u = _find_user(sub.get("id"), _id(sub.get("customer")))
+    from . import enroll
+    u = _find_user(sub.get("id"))
     if not u or u["status"] != "active":  # 本人の退会で解約したときは済んでいる
+        return
+    if enroll.on_sub_deleted(u):
         return
     reason = "past_due_expired" if u["past_due_since"] else "sub_ended"
     db.audit(None, "billing.subscription_deleted", f"user:{u['id']}", json.dumps({"reason": reason}))
@@ -402,7 +423,7 @@ def _on_sub_deleted(sub, withdraw):
 
 
 def _on_payment_failed(inv, _withdraw):
-    u = _find_user(_invoice_sub(inv), _id(inv.get("customer")))
+    u = _find_user(_invoice_sub(inv))
     if not u:
         return
     db.update_user(u["id"], sub_status="past_due", past_due_since=u["past_due_since"] or time.time())
@@ -412,7 +433,7 @@ def _on_payment_failed(inv, _withdraw):
 
 
 def _on_paid(inv, _withdraw):
-    u = _find_user(_invoice_sub(inv), _id(inv.get("customer")))
+    u = _find_user(_invoice_sub(inv))
     if not u:
         return
     fields = {"past_due_since": None}

@@ -43,8 +43,8 @@ CREATE TABLE IF NOT EXISTS users (
   instagram_username TEXT,         -- 任意・自己申告
   role TEXT NOT NULL DEFAULT 'user',
   tester_until REAL,               -- テスターの期限（期限日の翌日 0:00 JST・NULL=期限なし）
-  plan TEXT NOT NULL DEFAULT 'free',          -- free | image | video_a | video_b
-  hq INTEGER NOT NULL DEFAULT 0,               -- 高画質オプション（動画A/Bだけ有効）
+  plan TEXT NOT NULL DEFAULT 'free',          -- free | standard | premium（旧: image | video_a | video_b）
+  hq INTEGER NOT NULL DEFAULT 0,               -- 高画質オプション（quota.HQ_OPTION のプランだけ有効）
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT,
   sub_status TEXT,
@@ -107,6 +107,17 @@ CREATE TABLE IF NOT EXISTS line_assignments (
   channel_no INTEGER NOT NULL,
   created_at REAL,
   friend INTEGER NOT NULL DEFAULT 0  -- 登録前にその番号を follow 済み（1）／unfollow（0）
+);
+CREATE TABLE IF NOT EXISTS enrollments (   -- 年内無料の人の「1/1 からの使い方」とカード登録（1人1行）
+  user_id INTEGER PRIMARY KEY,
+  state TEXT NOT NULL,             -- need_card（未登録・使えない）| ready（登録済み）| canceled（取りやめ）| started（1/1 に移行済み）
+  choice TEXT,                     -- standard | premium | ticket
+  start_at REAL NOT NULL,          -- 有料が始まる時刻（無料の最終日の翌日 0:00 JST）
+  stripe_session_id TEXT,          -- 最後に反映したカード登録（同じものを2回反映しない）
+  registered_at REAL,
+  canceled_at REAL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS billing_events (
   event_id TEXT PRIMARY KEY,       -- Stripe の event.id（Webhook の重複処理よけ）
@@ -412,6 +423,39 @@ def past_due_users(before):
 def count_users_created_between(t0, t1):
     with connect() as con:
         return con.execute("SELECT COUNT(*) FROM users WHERE created_at>=? AND created_at<?", (t0, t1)).fetchone()[0]
+
+
+# ---------------------------------------------------------------- 年内無料の人の登録（1/1 からの使い方）
+
+def enrollment(user_id):
+    with connect() as con:
+        r = con.execute("SELECT * FROM enrollments WHERE user_id=?", (user_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def start_enrollment(user_id, start_at):
+    """対象にする: 無料の期限まで上限なし（tester の仕組み）・カード未登録の行を作る。登録し直しでは最初からやり直す。"""
+    now = time.time()
+    with connect() as con:
+        con.execute("INSERT OR REPLACE INTO enrollments (user_id, state, start_at, created_at, updated_at) "
+                    "VALUES (?, 'need_card', ?, ?, ?)", (user_id, start_at, now, now))
+        con.execute("UPDATE users SET role='tester', tester_until=?, trial_ends_at=? WHERE id=?",
+                    (start_at, start_at, user_id))
+
+
+def update_enrollment(user_id, **cols):
+    cols["updated_at"] = time.time()
+    with connect() as con:
+        con.execute(f"UPDATE enrollments SET {','.join(f'{k}=?' for k in cols)} WHERE user_id=?",
+                    [*cols.values(), user_id])
+
+
+def users_without_enrollment(t0, t1):
+    """t0〜t1 に LINE で登録した利用中の人で、まだ登録の行が無い人（運営を除く）。"""
+    with connect() as con:
+        return [r["id"] for r in con.execute(
+            "SELECT id FROM users WHERE created_at>=? AND created_at<? AND line_user_id IS NOT NULL AND status='active' "
+            "AND role!='admin' AND stripe_subscription_id IS NULL AND id NOT IN (SELECT user_id FROM enrollments)", (t0, t1))]
 
 
 # ---------------------------------------------------------------- 月次カウンタ

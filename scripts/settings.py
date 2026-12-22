@@ -29,8 +29,26 @@ KEYS = {
     "mosaic_default": "モザイクの標準 block（ブロック粗め）| glass（すりガラス）",
     "signup_remaining": "新規登録の残り枠（空=制限なし・登録のたびに1減る・0で受付停止。既存の人のログイン・退会者の再登録は対象外）",
     "signup_tester_days": "新規登録した人をテスターにする日数（登録日を含む・0=通常の登録）",
+    "signup_free_until": "年内無料: この日までに登録した人が対象 YYYY-MM-DD（その日を含む・空=使わない。過ぎたら通常登録。signup_tester_days より優先）",
+    "free_period_end": "年内無料: 無料の最終日 YYYY-MM-DD（その日を含む。翌日 0:00 から選んだものへ自動で移る。登録済みの人の日付は変わらない）",
+    "signup_free_rejoin": "退会した人の登録し直しも年内無料に含める 1=含める / 0=含めない",
+    "billing_start": "手動の購入・新規の申し込みを受け付け始める日 YYYY-MM-DD（日本時間 0:00・空=受け付けない）",
     "notify_done": "完成（できました）の LINE 通知 1=送る / 0=送らない。OFF でも『選択の準備』は送る",
 }
+
+
+DATE_KEYS = ("campaign_from", "campaign_to", "signup_free_until", "free_period_end", "billing_start")
+
+
+def bad_value(key, v):
+    if key in DATE_KEYS and v:
+        try:
+            quota.day_start_ts(v)
+        except ValueError:
+            return "日付は YYYY-MM-DD で入れてください"
+    if key == "signup_free_rejoin" and v not in ("0", "1"):
+        return "0 か 1 で入れてください"
+    return None
 
 
 def main(argv):
@@ -47,6 +65,10 @@ def main(argv):
     if len(argv) == 3 and argv[0] == "set":
         if argv[1] not in KEYS:
             print(f"知らないキーです: {argv[1]}（使えるキー: {', '.join(KEYS)}）", file=sys.stderr)
+            return 2
+        bad = bad_value(argv[1], argv[2].strip())
+        if bad:
+            print(f"{argv[1]}: {bad}", file=sys.stderr)
             return 2
         db.set_setting(argv[1], argv[2].strip())
         print(f"{argv[1]}={argv[2].strip()}")

@@ -52,6 +52,14 @@
 | 動画A（定価） | 1,480円 | `prod_VWWFkReU8z40oF`（同じ商品） | `price_1UVTCtCK9wiENSxsEmlsa010`（fm_video_a_1480） | stripe_price_video_a_regular |
 | 動画B（定価） | 1,980円 | `prod_VWWFzW4diMPHr1`（同じ商品） | `price_1UVTCtCK9wiENSxs8ScUaNUm`（fm_video_b_1980） | stripe_price_video_b_regular |
 
+**2026-12 の新しい商品**（`scripts/stripe_setup.py` を本番で実行したら ID を書く。旧プラン3つは新規に売らない・商品はそのまま）
+
+| 商品 | 価格 | price ID（lookup_key） | settings キー |
+|---|---|---|---|
+| スタンダード | 月300円 | 未作成（fm_standard_300） | stripe_price_standard |
+| プレミアム | 月500円 | 未作成（fm_premium_500） | stripe_price_premium |
+| チケット10枚 | 200円（買い切り） | 未作成（fm_ticket10_200） | stripe_price_ticket |
+
 | 種別 | ID | 内容 |
 |---|---|---|
 | Webhook エンドポイント（本番・2026-10-28） | `we_1UVTEpCK9wiENSxsch2dg6I7` | `https://mosaic.tamago-ai-world.com/stripe/webhook`・イベント6件。署名シークレットは VPS の設定ファイル STRIPE_WEBHOOK_SECRET（`webhook-reissue.sh` が転記・自己署名 POST 200 確認） |
