@@ -125,7 +125,8 @@ def checkout_url(user, plan, hq, base):
     if user.get("stripe_customer_id"):
         params["customer"] = user["stripe_customer_id"]
     with LOCK:
-        if db.get_user(user["id"]).get("stripe_subscription_id"):
+        user = _still_active(user)
+        if user.get("stripe_subscription_id"):
             raise CheckoutPending("すでに契約中です。画面を読み込み直してください")
         close_checkouts(user, "sub", strict=True)
         s = _d(stripe.checkout.Session.create(**params))
@@ -148,8 +149,10 @@ def ticket_checkout_url(user, base):
               "success_url": base + "/plans?ticket={CHECKOUT_SESSION_ID}", "cancel_url": base + "/plans"}
     if user.get("stripe_customer_id"):
         params["customer"] = user["stripe_customer_id"]
-    s = _d(stripe.checkout.Session.create(**params))
-    db.add_checkout(s["id"], user["id"], "ticket")
+    with LOCK:
+        _still_active(user)
+        s = _d(stripe.checkout.Session.create(**params))
+        db.add_checkout(s["id"], user["id"], "ticket")
     db.audit(user["id"], "ticket.checkout_start", f"user:{user['id']}", None)
     return s["url"]
 
@@ -184,12 +187,14 @@ def _on_ticket_paid(s):
     if s.get("payment_status") != "paid":
         log.info("ticket checkout: 未払いのため付与しません %s %s", s.get("id"), s.get("payment_status"))
         return
-    db.close_checkout(s["id"])
-    if u["status"] == "withdrawn":  # 退会のあとに払い終えた。付けずに返金してもらう
+    if db.ticket_granted(u["id"], s["id"]):  # 付け終えた決済の再送
+        return
+    if u["status"] == "withdrawn" or _stale(u, s):  # 退会のあとに払い終えた。付けずに返金してもらう
         db.audit(None, "ticket.paid_after_withdraw", f"user:{u['id']}", json.dumps({"amount": s.get("amount_total")}))
         discord.alert(f"退会した人がチケットを支払いました。付けていないので Stripe で返金してください: {discord.who(u)} session={s['id']}")
         return
     grant_tickets(u, int(count), "stripe", s["id"], _id(s.get("payment_intent")), s.get("amount_total"))
+    db.close_checkout(s["id"])
 
 
 def portal_url(user, base):
@@ -209,6 +214,19 @@ class PaymentFailed(Exception):
 
 class CheckoutPending(Exception):
     """前に開いた申し込みの支払いが終わっていて、反映を待っている。"""
+
+
+def _still_active(user):
+    """決済画面を作る直前の確認（LOCK の中で呼ぶ）。押したあとに退会・停止していたら作らない。"""
+    u = db.get_user(user["id"])
+    if u["status"] != "active":
+        raise CheckoutPending("いまは手続きできません。画面を読み込み直してください")
+    return u
+
+
+def _stale(u, s):
+    """無効にした画面か、退会する前に開いた画面か（登録し直しても、前の申し込みは生き返らせない）。"""
+    return db.checkout_closed(s.get("id")) or bool(u["withdrawn_at"] and s.get("created") and s["created"] < u["withdrawn_at"])
 
 
 def close_checkouts(user, *kinds, strict=False):
@@ -432,7 +450,7 @@ def apply_event(event, withdraw):
             return None
         handler = HANDLERS.get(typ)
         if handler:
-            handler(dict(event["data"]["object"], _event_at=event.get("created")), withdraw)
+            handler(event["data"]["object"], withdraw)
         db.add_billing_event(eid, typ)
     return typ
 
@@ -454,7 +472,7 @@ def _on_checkout(s, _withdraw):
     if s.get("mode") == "setup":  # カードの保存だけ（年内無料の人）
         if meta.get("kind") == "enroll":
             from . import enroll
-            enroll.on_session_completed(s, s.get("_event_at"))
+            enroll.on_session_completed(s)
         return
     if s.get("mode") == "payment":  # 1回払い（同じ Stripe アカウントのほかの商品は kind が無いので触らない）
         if meta.get("kind") == "ticket":
@@ -477,7 +495,7 @@ def _on_checkout(s, _withdraw):
         discord.alert(f"月額の申し込みが未払いのまま終わりました（契約中にしていません）: {discord.who(u)}")
         return
     cur = u["stripe_subscription_id"]
-    if sub_id and cur != sub_id and (u["status"] != "active" or cur or db.checkout_closed(s.get("id"))):
+    if sub_id and cur != sub_id and (u["status"] != "active" or cur or _stale(u, s)):
         _reject_sub(u, sub_id)
         return
     if sub_id and _api():

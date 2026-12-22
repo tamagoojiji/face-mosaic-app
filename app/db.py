@@ -536,6 +536,11 @@ def checkout_closed(session_id):
         return con.execute("SELECT 1 FROM checkout_sessions WHERE id=? AND open=0", (session_id,)).fetchone() is not None
 
 
+def checkout_open(session_id):
+    with connect() as con:
+        return con.execute("SELECT 1 FROM checkout_sessions WHERE id=? AND open=1", (session_id,)).fetchone() is not None
+
+
 def close_checkout(session_id):
     with connect() as con:
         con.execute("UPDATE checkout_sessions SET open=0 WHERE id=?", (session_id,))

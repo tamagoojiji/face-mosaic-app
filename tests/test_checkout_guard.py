@@ -10,9 +10,9 @@ import pytest  # noqa: E402
 
 from tests import test_enroll as E  # noqa: E402
 from tests.test_enroll import START, clock, jst, register, signup, st, user, webhook  # noqa: E402,F401
-from tests.test_tickets import _buy, _client, lot, person, photo  # noqa: E402,F401
+from tests.test_tickets import _buy, _client, lot, person, photo, video  # noqa: E402,F401
 from app import db, main  # noqa: E402
-from app.services import discord, enroll, quota, review  # noqa: E402
+from app.services import billing, discord, enroll, quota, retention, review  # noqa: E402
 from scripts import settings as cli  # noqa: E402
 
 DONE = "checkout.session.completed"
@@ -195,6 +195,49 @@ def test_ticket_page_is_closed_on_withdraw(opened, person, clock, alerts):  # no
     assert opened.sessions[s["id"]]["status"] == "expired"
     assert webhook(DONE, s, clock.t).status_code == 200  # それでも支払いが届いたら、付けずに返金を促す
     assert db.ticket_balance(u["id"]) == 0 and "返金" in alerts[-1]
+
+
+def test_ticket_page_from_before_withdraw_is_not_granted_after_rejoin(opened, person, clock, alerts):  # noqa: F811
+    u = person()
+    s = _buy(_client(u), opened)
+    old = dict(s, id="cs_guard_unknown", created=int(clock.t))  # この仕組みの前に開いた画面（控えが無い）
+    clock.t += 60
+    opened.fail.add("Session_expire")
+    main.withdraw_user(db.get_user(u["id"]), "unused")
+    clock.t += 60
+    signup(line=u["line_user_id"])
+    for x in (s, old):
+        assert webhook(DONE, x, clock.t).status_code == 200
+        assert db.ticket_balance(u["id"]) == 0 and "返金" in alerts[-1]
+
+
+def test_no_page_is_opened_after_withdraw(opened, person):  # noqa: F811
+    """ボタンを押した処理が、退会のあとに順番が回ってきた。"""
+    u = person()
+    main.withdraw_user(db.get_user(u["id"]), "unused")
+    n = len(opened.sessions)
+    for fn in (lambda: billing.ticket_checkout_url(u, "x"), lambda: billing.checkout_url(u, "standard", False, "x")):
+        with pytest.raises(billing.CheckoutPending):
+            fn()
+    assert len(opened.sessions) == n
+
+
+def test_failed_video_is_refunded_even_if_worker_died(person, clock):  # noqa: F811
+    u = person()
+    lot(u, 10, clock.t + 86400)
+    j = video(u)
+    db.update_job(j["id"], status="failed", expires_at=clock.t - 1)  # 戻す直前に落ちた
+    retention.cleanup_expired(clock.t)
+    assert db.ticket_balance(u["id"]) == 10
+    retention.cleanup_expired(clock.t)
+    assert db.ticket_balance(u["id"]) == 10
+
+
+def test_image_plan_with_tickets_can_send_video(person, clock):  # noqa: F811
+    u = person(plan="image", sub_status="active")
+    lot(u, 3, clock.t + 86400)
+    v = _client(u).get("/api/config").json()
+    assert v["max_video_sec"] == 180 and v["video_block"] is None and v["plan_video_sec"] == 0
 
 
 def _photo_api(monkeypatch):

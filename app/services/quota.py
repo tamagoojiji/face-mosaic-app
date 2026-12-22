@@ -117,7 +117,7 @@ def enroll_window(now=None):
     if not until or not end:
         return None
     try:
-        if now >= day_start_ts(until, 1):
+        if not day_start_ts(ENROLL_FROM) <= now < day_start_ts(until, 1):
             return None
         start = day_start_ts(end, 1)
     except ValueError:  # 書き間違いで無料を広げない
@@ -332,6 +332,11 @@ def _video_reason(lim, rem, duration):
     return None
 
 
+def max_video_sec(lim):
+    """1本の長さの上限。プランに動画の枠が無い人は、チケットで送れる長さ。"""
+    return lim["video_len"] if lim["video_allowed"] else min(TICKET_VIDEO_LEN, config.MAX_VIDEO_SEC)
+
+
 def _decide(user, kind, duration, u, day, balance, now):
     """枠で送るか、チケットで送るか、送れないか。{"msg": 送れない理由 or None, "tickets": 使う枚数（0=枠）}"""
     if user.get("sub_status") == "past_due" and user.get("role") != "admin":
@@ -340,7 +345,7 @@ def _decide(user, kind, duration, u, day, balance, now):
         return {"msg": BLOCKED_MSG["card_required"], "tickets": 0}
     lim = limits(user)
     if kind == "video":
-        length = lim["video_len"] if lim["video_allowed"] else min(TICKET_VIDEO_LEN, config.MAX_VIDEO_SEC)
+        length = max_video_sec(lim)
         if duration > length + 0.5 and (lim["video_allowed"] or balance >= TICKET["video"]):
             who = "" if trial_over(user, now) or not lim["video_allowed"] else f"{lim['label']}プランは"
             return {"msg": f"この動画は {fmt_sec(duration)} です。{who}1本{fmt_sec(length)}までです", "tickets": 0}

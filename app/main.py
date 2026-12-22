@@ -962,7 +962,7 @@ def api_config(request: Request):
     except Exception as e:
         log.warning("config est failed: %s", e)
         est = None
-    return JSONResponse({"max_video_sec": lim["video_len"], "max_video_bytes": config.MAX_VIDEO_BYTES,
+    return JSONResponse({"max_video_sec": quota.max_video_sec(lim), "max_video_bytes": config.MAX_VIDEO_BYTES,
                          "part_size": config.PART_SIZE, "plan_label": lim["label"],
                          "video_block": quota.check_video(u, 0), "image_block": quota.check_image(u),
                          # 送る前に「枠で送る／チケットを何枚使う」を出す。plan_video_sec=枠で送れる長さ（null=制限なし・0=枠なし）

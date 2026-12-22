@@ -87,8 +87,8 @@ class FakeStripe:
     def Customer_retrieve(self, cid):
         return {"id": cid, "object": "customer", "invoice_settings": {"default_payment_method": self.default.get(cid)}}
 
-    def Subscription_list(self, customer, status, limit):
-        return {"object": "list", "data": [s for s in self.subs.values() if s["customer"] == customer and s["status"] == status]}
+    def Subscription_list(self, customer, limit):
+        return {"object": "list", "data": [s for s in self.subs.values() if s["customer"] == customer]}
 
     def PaymentIntent_list(self, customer, limit):
         return {"object": "list", "data": [p for p in self.pis.values() if p["customer"] == customer]}
@@ -305,6 +305,7 @@ def test_signup_next_day_is_normal_trial(st, clock):
 def test_signup_window_settings(st, clock):
     assert quota.enroll_window(jst(2026, 12, 25, 23, 59, 59)) == START
     assert quota.enroll_window(jst(2026, 12, 26)) is None
+    assert quota.enroll_window(jst(2026, 12, 23)) == START and quota.enroll_window(jst(2026, 12, 22, 23, 59, 59)) is None
     db.set_setting("signup_free_until", "2026/12/25")  # 書き間違いで無料を広げない
     assert quota.enroll_window() is None
     db.set_setting("signup_free_until", "")
@@ -528,15 +529,22 @@ def test_card_finished_after_start_is_not_charged(st, clock):
     assert quota.blocked(u) == "trial_expired"
 
 
-def test_card_done_before_midnight_but_webhook_late(st, clock):
-    """12/31 のうちに登録を終え、通知だけ 1/1 に届いた → 選んだとおり始まる（無料期間なしの購読）。"""
+@pytest.mark.parametrize("crashed", [False, True])
+def test_card_done_before_midnight_but_webhook_late(st, clock, crashed):
+    """12/31 のうちに登録を終え、通知だけ 1/1 に届いた → 取りやめる機会が無かったので請求しない。
+    crashed: 12/31 に購読を作った直後に落ちていた → それも消す。"""
     c = signup()
     clock.t = jst(2026, 12, 31, 23, 59)
     c.post("/api/enroll/checkout", json={"choice": "standard"})
     obj, done = st.finish_card(list(st.sessions)[-1]), clock.t
+    if crashed:
+        st.default[obj["customer"]] = st.cards[obj["customer"]][-1]
+        st.Subscription_create(customer=obj["customer"], items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)
     clock.t = START + 30
     assert webhook("checkout.session.completed", obj, done).status_code == 200
-    assert user(c)["sub_status"] == "active" and len(st.subs) == 1
+    u = user(c)
+    assert u["sub_status"] is None and not st.subs and st.cards[u["stripe_customer_id"]] == []
+    assert "請求もありません" in st.pushed[-1][1] and quota.blocked(u) == "trial_expired"
 
 
 def test_moves_to_plan_on_new_year(st, clock):

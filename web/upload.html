@@ -360,7 +360,7 @@ async function sendAll() {
     let r = await done(), j = await r.json().catch(() => null);
     if (r.status === 409 && j && j.need_tickets) {  // 送っている間に、ほかの送信で枠が無くなった
       CFG.tickets = j.balance; CFG.plan_video_sec = 0; $('vprog').hidden = true;
-      if (!await askTicket(0)) { vfail('送信を止めました。同じ動画をもう一度選ぶと、続きから送れます', false); return; }
+      if (!await askTicket(0)) { $('vcost').textContent = '動画1本に' + leftText(CFG, CFG.ticket_cost); vfail('送信を止めました。同じ動画をもう一度選ぶと、続きから送れます', false); return; }
       tkOk = true; $('vprog').hidden = false; r = await done(); j = await r.json().catch(() => null);
     }
     if (r.status === 401) { location.href = '/'; return; }

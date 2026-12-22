@@ -456,6 +456,10 @@ def test_sweep_removes_subscription_not_in_db(st, clock):  # noqa: F811
         clock.t = START - left
         st.Subscription_create(customer=cus, items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)
         assert enroll.sweep_orphan_subs() == 1 and enroll.sweep_orphan_subs() == 0
+    sid = st.Subscription_create(customer=cus, items=[{"price": "price_std"}], metadata={"kind": "enroll"}, trial_end=int(START), off_session=True)["id"]
+    clock.t = START + 600  # 1/1 に始まってしまった分も、請求が確定する前に消す
+    st.subs[sid]["status"] = "active"
+    assert enroll.sweep_orphan_subs() == 1 and not st.subs
 
 
 # ---------------------------------------------------------------- 解約のあと・退会
