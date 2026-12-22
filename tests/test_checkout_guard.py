@@ -240,6 +240,73 @@ def test_image_plan_with_tickets_can_send_video(person, clock):  # noqa: F811
     assert v["max_video_sec"] == 180 and v["video_block"] is None and v["plan_video_sec"] == 0
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_crash_between_subscription_and_enrollment(st, clock, monkeypatch, late):  # noqa: F811
+    """購読を users に書いたあと、登録済みにする前に落ちた。年内の再送なら続きから、1/1 を過ぎたら契約ごと消す。"""
+    c = signup()
+    clock.t = jst(2026, 12, 31, 23, 50)
+    obj = st.finish_card(_start(c, st, "standard"))
+    real = db.update_enrollment
+
+    def boom(*a, **k):
+        raise RuntimeError("落ちた")
+    monkeypatch.setattr(db, "update_enrollment", boom)
+    with pytest.raises(RuntimeError):
+        webhook(DONE, obj, clock.t, eid=f"evt_mid_{late}")
+    monkeypatch.setattr(db, "update_enrollment", real)
+    assert len(st.subs) == 1
+    clock.t = START + 60 if late else clock.t + 60
+    assert webhook(DONE, obj, clock.t, eid=f"evt_mid_{late}").status_code == 200
+    u = user(c)
+    if late:
+        assert not st.subs and u["stripe_subscription_id"] is None and u["plan"] == "free" and st.cards[u["stripe_customer_id"]] == []
+    else:
+        assert list(st.subs) == [u["stripe_subscription_id"]] and db.enrollment(c.uid)["state"] == "ready"
+
+
+def test_auto_ticket_keeps_card_while_subscribing(opened, clock):  # noqa: F811
+    """1/1 のチケット決済の結果待ちの間に月額を申し込んだ（通知はまだ）→ そのカードを外さない。"""
+    c = signup()
+    register(c, opened, "ticket", clock)
+    cus = user(c)["stripe_customer_id"]
+    clock.t = START + 60
+    opened.lost_reply = True
+    enroll.charge_due()
+    r, a = _sub(c, opened)
+    assert r.status_code == 200
+    obj = opened.finish_sub(a)
+    clock.t += enroll.RETRY_SEC + 1
+    assert enroll.charge_due() == 1 and db.ticket_balance(c.uid) == 10 and opened.charged(cus) == 200
+    enroll.retry_forget_cards()
+    assert len(opened.cards[cus]) == 1
+    assert webhook(DONE, obj, clock.t).status_code == 200
+    enroll.retry_forget_cards()
+    assert len(opened.cards[cus]) == 1 and not user(c)["forget_card"]
+
+
+def test_failed_cancel_on_withdraw_is_retried(opened, person, clock, alerts):  # noqa: F811
+    u = person()
+    _, a = _sub(_client(u), opened)
+    webhook(DONE, opened.finish_sub(a), clock.t)
+    opened.fail.add("Subscription_cancel")
+    main.withdraw_user(db.get_user(u["id"]), "unused")
+    billing.retry_cancels()
+    assert len(opened.subs) == 1 and db.get_user(u["id"])["status"] == "withdrawn"
+    opened.fail.clear()
+    billing.retry_cancels()
+    assert not opened.subs and db.get_user(u["id"])["cancel_sub"] is None
+
+
+def test_nothing_is_spent_after_withdraw(person, clock):  # noqa: F811
+    u = person()
+    lot(u, 10, clock.t + 86400)
+    db.update_user(u["id"], status="withdrawn")
+    for fn in (photo, video):
+        with pytest.raises(quota.OverQuota):
+            fn(u)
+    assert db.ticket_balance(u["id"]) == 10
+
+
 def _photo_api(monkeypatch):
     monkeypatch.setattr(main.photo, "prepare", lambda raw, src, view, **k: {"faces": [], "warn": None, "width": 8, "height": 8, "sec": 0.0})
 

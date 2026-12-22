@@ -411,6 +411,8 @@ def _charge(user_id, job_id, kind, seconds, now, force, allow_tickets, job_cols)
     with db.connect() as con:
         con.execute("BEGIN IMMEDIATE")
         user = dict(con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        if user["status"] != "active":  # 送っている間に退会・停止した
+            raise OverQuota("いまは送れません。ログインし直してください")
         d = _decide(user, kind, seconds, db.usage_in(con, user_id, month), db.daily_in(con, user_id, day),
                     db.ticket_balance_in(con, user_id, now), now)
         if d["msg"] and not force:

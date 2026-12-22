@@ -70,7 +70,8 @@ async def review_loop():
 async def enroll_loop():
     """年内無料の人: 1/1 のチケット自動購入・事前の知らせ・契約の突き合わせ（1分ごと。することが無ければ何もしない）。"""
     while True:
-        for fn in (enroll.charge_due, enroll.send_notices, enroll.sweep_orphan_subs, enroll.retry_forget_cards):
+        for fn in (enroll.charge_due, enroll.send_notices, enroll.sweep_orphan_subs, enroll.retry_forget_cards,
+                   billing.retry_cancels):
             try:
                 await asyncio.to_thread(fn)
             except Exception as e:  # 定期処理は止めない

@@ -224,6 +224,7 @@ ADD_USER_COLUMNS = {
     "pending_hq": "INTEGER",                               # 次の更新日から変わる高画質（外す）
     "tester_until": "REAL",                               # テスターの期限（期限日の翌日 0:00 JST・NULL=期限なし）
     "forget_card": "INTEGER",                              # 1=保存したカードを Stripe から外せていない（定期処理でやり直す）
+    "cancel_sub": "TEXT",                                  # 退会のとき解約できなかった購読（定期処理でやり直す）
     "line_friend": "INTEGER",                              # 公式アカウントの友だち（NULL=未確認・0/1）
 }
 TRIAL_DAYS = 7
@@ -544,6 +545,11 @@ def checkout_open(session_id):
 def close_checkout(session_id):
     with connect() as con:
         con.execute("UPDATE checkout_sessions SET open=0 WHERE id=?", (session_id,))
+
+
+def users_to_cancel_sub():
+    with connect() as con:
+        return [dict(r) for r in con.execute("SELECT * FROM users WHERE cancel_sub IS NOT NULL")]
 
 
 def users_to_forget_card():

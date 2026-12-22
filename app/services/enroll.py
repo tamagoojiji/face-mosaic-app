@@ -155,6 +155,20 @@ def _enroll_subs(user):
     return [s for s in subs.get("data") or [] if (s.get("metadata") or {}).get("kind") == "enroll"]
 
 
+def _stop_unchosen(user, e):
+    """選び終えた購読のほかに Stripe で生きている年内無料の購読を消す。消した数と、選び終えた購読が生きているかを返す。
+    カード登録が済んでいない人・取りやめた人は、購読を DB に書いた直後に落ちたものも含めて全部消す。"""
+    keep = None if e["state"] in ("need_card", "canceled") else user["stripe_subscription_id"]
+    live = [s["id"] for s in _enroll_subs(user)]
+    for sid in live:
+        if sid == keep:
+            continue
+        _stop_sub(sid)
+        if sid == user["stripe_subscription_id"]:
+            db.update_user(user["id"], plan="free", hq=0, **SUB_CLEARED)
+    return len(live) - (keep in live), keep in live
+
+
 def _apply_choice(user, e, choice):
     """選んだものを Stripe と DB に反映（請求は起きない）。start_at の前に、billing.LOCK の中で呼ぶ。"""
     sub_id = user.get("stripe_subscription_id")
@@ -210,9 +224,7 @@ def on_session_completed(s):
         if user["status"] != "active" or now >= e["start_at"] or e["state"] not in ("need_card", "ready", "canceled"):
             # 退会後と、無料期間が終わってから届いた登録には自動の請求を付けない。期限の前に登録を終えていても、通知が
             # 遅れて 1/1 に届いた人は取りやめる機会が無かったので同じ扱いにし、本人に知らせる
-            for x in _enroll_subs(user):
-                if x["id"] != user["stripe_subscription_id"]:
-                    _stop_sub(x["id"])
+            _stop_unchosen(user, e)
             stripe.PaymentMethod.detach(pm)
             db.close_checkout(s["id"])
             discord.alert(f"カード登録を反映しませんでした（退会済み か 期限後）: {discord.who(user)}")
@@ -418,8 +430,13 @@ def _charge_ticket(user, e):
 
 
 def _forget_after_charge(user):
-    """自動で使うのは1回だけなので、もうカードを持たない。結果待ちの間に本人が月額を契約していたら、そのカードは残す。"""
-    if not db.get_user(user["id"]).get("stripe_subscription_id"):
+    """自動で使うのは1回だけなので、もうカードを持たない。結果待ちの間に本人が月額を契約していたら、そのカードは残す
+    （申し込みの途中なら、retry_forget_cards が契約になったかを見て決める）。"""
+    if db.get_user(user["id"]).get("stripe_subscription_id"):
+        return
+    if db.open_checkouts(user["id"], "sub", since=time.time() - 90000):
+        db.update_user(user["id"], forget_card=1)
+    else:
         _forget_cards(user)
 
 
@@ -479,18 +496,24 @@ def sweep_orphan_subs(now=None):
     mark = quota.day_of(now) + (f"-{int(left // 600)}" if left < 7200 else "")
     if db.get_setting("enroll_sweep_last") == mark or not billing._api():
         return 0
-    n = 0
+    n, failed = 0, False
     for e in todo:
         with billing.LOCK:
             u = db.get_user(e["user_id"])
             if not u or not u.get("stripe_customer_id"):
                 continue
-            live = {s["id"] for s in _enroll_subs(u)}
-            for sid in live - {u["stripe_subscription_id"]}:
-                _stop_sub(sid)
-                n += 1
+            e = db.enrollment(e["user_id"])
+            try:
+                gone, kept = _stop_unchosen(u, e)
+            except stripe.StripeError as err:  # 1人の失敗でほかの人を止めない
+                log.warning("enroll 契約の突き合わせに失敗 user=%s: %s", u["id"], type(err).__name__)
+                failed = True
+                continue
+            if gone:
+                n += gone
                 discord.alert(f"選んでいない契約が Stripe に残っていたので消しました（請求なし）: {discord.who(u)}")
-            if e["state"] == "ready" and u["stripe_subscription_id"] and u["stripe_subscription_id"] not in live:
+            if e["state"] == "ready" and u["stripe_subscription_id"] and not kept:
                 discord.alert(f"1/1 から始まるはずの契約が Stripe にありません（確認が必要）: {discord.who(u)}")
-    db.set_setting("enroll_sweep_last", mark)
+    if not failed:  # 失敗した人がいたら次の回（1分後）にやり直す
+        db.set_setting("enroll_sweep_last", mark)
     return n

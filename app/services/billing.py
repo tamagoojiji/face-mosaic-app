@@ -360,6 +360,30 @@ def change(user, plan, hq):
     return dict(done, charged=charged, invoice_id=invoice_id, monthly=monthly)
 
 
+def _cancel_now(sub_id):
+    """購読をすぐ消す。もう無いものは済みとして扱う。"""
+    try:
+        stripe.Subscription.cancel(sub_id, prorate=False)
+    except stripe.InvalidRequestError as e:
+        if getattr(e, "code", "") != "resource_missing":
+            raise
+
+
+def retry_cancels():
+    """退会のときに解約できなかった購読をやり直す（1分ごと）。"""
+    for u in db.users_to_cancel_sub():
+        if not _api():
+            return
+        try:
+            _cancel_now(u["cancel_sub"])
+        except stripe.StripeError as e:
+            log.warning("billing 解約のやり直しに失敗 user=%s: %s", u["id"], type(e).__name__)
+            continue
+        db.update_user(u["id"], cancel_sub=None)
+        db.audit(None, "billing.cancel", f"user:{u['id']}", None)
+        discord.alert(f"退会した人の購読を解約できました（やり直し）: #{u['id']}")
+
+
 def cancel_subscription(user):
     """退会時に呼ぶ。購読を即時解約（返金なし）。"""
     sub_id = user.get("stripe_subscription_id")
@@ -368,10 +392,11 @@ def cancel_subscription(user):
     if not _api():
         return _skip("cancel", user)
     try:
-        stripe.Subscription.cancel(sub_id, prorate=False)
-    except Exception as e:  # 解約できなくても退会は進める（運営が手で止める）
+        _cancel_now(sub_id)
+    except Exception as e:  # 解約できなくても退会は進める（番号を控えて、できるまで定期処理でやり直す）
         log.warning("billing 解約失敗 user=%s: %s", user["id"], type(e).__name__)
-        discord.alert(f"退会時の購読解約に失敗しました: {discord.who(user)}（Stripe で手動解約が必要）")
+        db.update_user(user["id"], cancel_sub=sub_id)
+        discord.alert(f"退会時の購読解約に失敗しました。自動でやり直します: {discord.who(user)} {sub_id}")
         return False
     db.audit(None, "billing.cancel", f"user:{user['id']}", None)
     return True
@@ -458,11 +483,7 @@ def apply_event(event, withdraw):
 def _reject_sub(u, sub_id):
     """退会後・すでに別の契約がある人・無効にした画面からの申し込み: 続けて請求されないように、新しいほうの契約をすぐ消す（返金は運営）。"""
     if _api():
-        try:
-            stripe.Subscription.cancel(sub_id, prorate=False)
-        except stripe.InvalidRequestError as e:
-            if getattr(e, "code", "") != "resource_missing":
-                raise
+        _cancel_now(sub_id)
     db.audit(None, "billing.duplicate_sub_canceled", f"user:{u['id']}", None)
     discord.alert(f"二重の契約・退会後・無効にした画面からの申し込みを消しました。支払い済みの分を Stripe で返金してください: {discord.who(u)} {sub_id}")
 
