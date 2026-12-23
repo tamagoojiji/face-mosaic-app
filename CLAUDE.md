@@ -8,7 +8,7 @@
 3. 宣伝コンテンツは `~/Tech-Notes/face-mosaic-app/marketing/`（`BRIEF.md` が事実の正本・`schedule.md` が日程）。このリポには置かない
 
 ## URL台帳
-- 本番: https://mosaic.tamago-ai-world.com（管理画面 `/admin`・説明書 `/manual/{overview,photo,video}`（旧 `/manual/quick` `/manual/guide` は overview へ転送）・規約 `/legal/{terms,privacy,tokushoho}`）
+- 本番: https://mosaic.tamago-ai-world.com（管理画面 `/admin`・説明書 `/manual/{overview,photo,video}`・登録の手順 `/manual/register`（旧 `/manual/quick` `/manual/guide` は overview へ転送）・規約 `/legal/{terms,privacy,tokushoho}`）
 - GitHub: https://github.com/tamagoojiji/face-mosaic-app（ブランチ master）
 - VPS 6（東京）: `root@5.104.86.10`・`/opt/docker/face-mosaic-app/`
 - 外部ID（LINE・Stripe・GAS）は `docs/external-ids.md`

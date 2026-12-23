@@ -543,11 +543,11 @@ def manual_img(name: str):
 
 @app.get("/manual/{name}")
 def manual_page(name: str):
-    """取扱説明書（overview 全体・photo 写真・video 動画）とテスター向けお知らせ。ログイン不要。"""
+    """取扱説明書（overview 全体・photo 写真・video 動画）と登録の手順（register・年内無料の期間用）、テスター向けお知らせ。ログイン不要。"""
     name = name.removesuffix(".html")
     if name in ("quick", "guide"):  # 旧説明書。ファイルは戻すときのために残してある
         return RedirectResponse("/manual/overview", status_code=302)
-    if name not in ("overview", "photo", "video", "update-2026-11-05"):
+    if name not in ("overview", "photo", "video", "register", "update-2026-11-05"):
         raise HTTPException(404, "見つかりません")
     return _render(os.path.join(MANUAL, name + ".html"))
 
