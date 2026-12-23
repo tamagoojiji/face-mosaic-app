@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>らくらくモザイク｜旅の写真、まわりの人の顔だけモザイク</title>
+<meta name="description" content="残したい人をタップすると、ほかの顔に自動でモザイクがかかります。スマホのブラウザで使えます。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="らくらくモザイク">
+<meta property="og:title" content="らくらくモザイク｜旅の写真、まわりの人の顔だけモザイク">
+<meta property="og:description" content="残したい人をタップすると、ほかの顔に自動でモザイクがかかります。スマホのブラウザで使えます。">
+<meta property="og:url" content="https://mosaic.tamago-ai-world.com/about">
+<meta property="og:image" content="https://mosaic.tamago-ai-world.com/static/about/ogp.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+:root{--paper:#FFFBF3;--ink:#24364A;--sub:#4C5B6B;--coral:#BF3F2B;--on:#FFFBF3;--line:#E6DCCB;--tape:#F6DC8Ccc;--sky:#DCF0FA;color-scheme:light}
+body{background:var(--sky);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:16px;line-height:1.7;word-break:auto-phrase;overflow-wrap:anywhere}
+h1,h2,h3,p,figure,ul,ol,dl,dd{margin:0;padding:0}
+h1,h2,h3{font-family:"Hiragino Maru Gothic ProN","Zen Maru Gothic","Hiragino Sans","Noto Sans JP",sans-serif;font-weight:700;line-height:1.4;text-wrap:balance}
+h1{font-size:30px}
+h2{font-size:26px}
+h3{font-size:18px}
+a{color:var(--ink)}
+.nw{white-space:nowrap}
+main{max-width:480px;margin:0 auto;background:var(--paper);overflow:hidden;box-shadow:0 0 40px #24364a1f}
+section{position:relative;padding:56px 24px}
+.scene{padding-bottom:58%;isolation:isolate}
+.scene::before{content:"";position:absolute;z-index:-1;left:0;right:0;bottom:0;aspect-ratio:9/16;background:bottom center/100% auto no-repeat;-webkit-mask-image:linear-gradient(transparent,#0003 45%,#000 80%);mask-image:linear-gradient(transparent,#0003 45%,#000 80%)}
+.sea{background:#E6F4FC}.sea::before{background-image:url(/static/about/bg-sea.webp)}
+.town{background:#FFF8E8}.town::before{background-image:url(/static/about/bg-town.webp)}
+.fes{background:#FCE9E0}.fes::before{background-image:url(/static/about/bg-fes.webp)}
+.onsen{background:#E3F2FB}.onsen::before{background-image:url(/static/about/bg-onsen.webp)}
+.where{display:inline-block;background:var(--tape);padding:2px 14px;font-weight:700;transform:rotate(-2deg);margin-bottom:12px}
+.scene p,.lead{margin-top:10px}
+.brand{font-weight:700;margin-bottom:14px}
+/* 写真（アルバムに貼ったプリント） */
+.print{background:#FFFEFB;padding:10px 10px 12px;border-radius:3px;box-shadow:0 8px 22px #24364a2e;position:relative}
+.print img{display:block;width:100%;height:auto;border-radius:2px}
+.print::before{content:"";position:absolute;z-index:2;top:-12px;left:50%;width:92px;height:26px;margin-left:-46px;background:var(--tape);transform:rotate(-3deg)}
+.print figcaption{margin-top:8px;font-weight:700;line-height:1.5}
+.l{transform:rotate(-1.6deg)}
+.r{transform:rotate(1.6deg)}
+.photo{margin-top:32px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:32px;align-items:start}
+.pair .r{margin-top:22px}
+.pair .print::before{width:60px;margin-left:-30px;height:22px}
+/* ボタン */
+.btns{display:grid;gap:12px;margin-top:24px}
+.btn{display:flex;align-items:center;justify-content:center;min-height:56px;padding:10px 20px;border-radius:28px;border:2px solid var(--coral);background:#FFFEFB;color:var(--coral);font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+.btn.pri{background:var(--coral);color:var(--on);font-size:18px}
+.btn:active{transform:translateY(1px)}
+:focus-visible{outline:3px solid #14588C;outline-offset:3px}
+.free{margin-top:20px;background:#FFFEFBeb;border-radius:14px;padding:16px 18px}
+.free b{display:block;font-size:18px;line-height:1.5}
+.free p{margin-top:6px}
+/* 体験。JavaScript が無いときは前後の2枚が並ぶ */
+.demo{margin-top:32px;display:grid;gap:24px}
+.demo .tap,.demo .undo,.demo .res{display:none}
+.js .demo{display:block}
+.js .demo figcaption,.js .demo .aft{display:none}
+.js .demo .res{display:block;margin:20px 0 0;font-weight:700}
+.js .demo .tap{display:block;position:absolute;inset:0;z-index:1;width:100%;padding:0;border:0;background:none;cursor:pointer;border-radius:3px;-webkit-tap-highlight-color:transparent}
+.js .demo .aft{display:block;position:absolute;inset:0;transform:none;box-shadow:none;background:none;opacity:0;transition:opacity .45s;pointer-events:none}
+.js .demo .aft::before{display:none}
+.js .demo .stack{position:relative;transform:rotate(-1.2deg)}
+.js .demo.on .aft{opacity:1}
+.stack{display:grid;gap:36px}
+.yes,.js .no{display:none}.js .yes{display:block}
+.mark{position:absolute;left:14.5%;top:17%;width:20%;aspect-ratio:3/4;border:4px solid #FFFEFB;border-radius:46%;box-shadow:0 0 0 3px var(--coral),inset 0 0 0 2px var(--coral);animation:ring 1.8s ease-in-out infinite}
+.say{position:absolute;left:5%;top:46%;background:var(--coral);color:var(--on);font-weight:700;font-size:16px;line-height:1.4;padding:8px 14px;border-radius:20px}
+.say::before{content:"";position:absolute;left:46%;top:-9px;border:10px solid transparent;border-top:0;border-bottom-color:var(--coral)}
+.js .demo.on .mark{animation:none}
+.js .demo.on .say{display:none}
+.js .demo.on .undo{display:flex;width:100%;margin-top:14px}
+@keyframes ring{50%{transform:scale(1.09)}}
+@media (prefers-reduced-motion:reduce){.mark{animation:none}.js .demo .aft{transition:none}}
+/* 使い方・料金・条件 */
+.steps{list-style:none;display:grid;gap:22px;margin-top:24px}
+.steps li{display:grid;grid-template-columns:44px 1fr;gap:14px;align-items:start}
+.steps span{width:44px;height:44px;border-radius:50%;background:#F6DC8C;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px}
+.price{margin-top:20px}
+.price li{list-style:none;padding:18px 0;border-top:1px solid var(--line)}
+.price li:last-child{border-bottom:1px solid var(--line)}
+.price h3{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.price h3 b{font-size:22px;white-space:nowrap}
+.price p{margin-top:4px}
+.cond{background:var(--sky)}
+.cond dl{display:grid;gap:18px;margin-top:20px}
+dt{font-weight:700}
+.note{margin-top:18px}
+.qa{display:grid;gap:22px;margin-top:24px}
+footer{padding:24px;color:var(--sub);display:grid;gap:12px}
+footer nav{display:flex;flex-wrap:wrap;gap:0 18px}
+footer a,.in{display:inline-flex;align-items:center;min-height:44px}
+.in{font-weight:700}
+@media (max-width:350px){section{padding-left:18px;padding-right:18px}h1{font-size:27px}h2{font-size:24px}.pair{gap:10px}}
+</style>
+</head><body>
+<script>document.documentElement.className='js'</script>
+<main>
+<section class="scene sea" style="padding-top:28px">
+<p class="brand">らくらくモザイク</p>
+<h1>旅の写真、<br>まわりの人の顔だけ<span class="nw">モザイク。</span></h1>
+<p class="lead">残したい人をタップすると、ほかの顔に自動でモザイクがかかります。</p>
+<p>スマホのブラウザで使えます。インストールは要りません。登録とログインには、LINEのアカウントを使います。</p>
+<figure class="print photo l"><img src="/static/about/hero-after.webp" width="860" height="860" alt="古い町並みで笑うふたりの旅の写真。ふたりの顔はそのままで、うしろの5人の顔にモザイクがかかっている" fetchpriority="high"></figure>
+<div class="btns"><a class="btn pri" href="{{signup_url}}">{{signup_label}}</a><a class="btn" href="/manual/register">登録の手順を見る</a></div>
+<p class="open">LINEやInstagramの中で開いた方は、<span class="nw">Safariか</span>Chromeで開き直してください。</p>
+<div class="free"><b><span class="nw">12月31日までに登録すると、</span><span class="nw">12月31日まで無料です。</span></b><p>カードの登録が必要です。<span class="nw">1月1日から、</span>選んだプランかチケットの料金が自動で請求されます。12月31日までに取りやめれば0円です。</p><p>人数に限りがあります（先着順）</p></div>
+</section>
+
+<section>
+<span class="where">海で</span>
+<h2>いい一枚。でも、うしろの人も写ってる。</h2>
+<p class="lead yes">写真の中の、残したい人をタップしてみてください。</p>
+<p class="lead no">もとの写真とできあがりを比べてみてください。</p>
+<div class="demo" id="demo">
+<div class="stack">
+<figure class="print bef"><img src="/static/about/sea-before.webp" width="860" height="860" alt="海辺の道で飲みものを持って笑う旅の人と、うしろを歩く5人"><figcaption>もとの写真</figcaption></figure>
+<figure class="print aft"><img src="/static/about/sea-after.webp" width="860" height="860" alt="手前の人の顔はそのままで、うしろの5人の顔にモザイクがかかった写真"><figcaption>できあがり</figcaption></figure>
+<button class="tap" id="tap" type="button" aria-pressed="false" aria-label="手前の人をタップして残す"><span class="mark"></span><span class="say">ここをタップ</span></button>
+</div>
+<p class="res" id="res" role="status"></p>
+<button class="btn undo" id="undo" type="button">もとの写真に戻す</button>
+</div>
+</section>
+
+<section class="scene town">
+<span class="where">街歩きで</span>
+<h2>友だちとの写真は、ふたりをタップ。</h2>
+<p>残したい人は、何人でも選べます。</p>
+<div class="pair">
+<figure class="print l"><img src="/static/about/town-before.webp" width="860" height="860" loading="lazy" alt="お団子を持つふたりと、うしろを歩く5人の写真"><figcaption>もとの写真</figcaption></figure>
+<figure class="print r"><img src="/static/about/town-after.webp" width="860" height="860" loading="lazy" alt="ふたりの顔はそのままで、うしろの5人の顔にモザイクがかかった写真"><figcaption>できあがり</figcaption></figure>
+</div>
+</section>
+
+<section class="scene fes">
+<span class="where">お祭りで</span>
+<h2>子どもの顔だけ、隠したいときも。</h2>
+<p>子ども以外の家族をタップします。押さなかった子どもの顔に、モザイクがかかります。</p>
+<p>うしろに知らない人がいたら、その人も押しません。一緒にモザイクがかかります。</p>
+<div class="pair">
+<figure class="print l"><img src="/static/about/fes-before.webp" width="860" height="860" loading="lazy" alt="お祭りで笑う浴衣の親子3人と、うしろを歩く3人の写真"><figcaption>もとの写真</figcaption></figure>
+<figure class="print r"><img src="/static/about/fes-after.webp" width="860" height="860" loading="lazy" alt="両親の顔はそのままで、子どもとうしろの3人の顔にモザイクがかかった写真"><figcaption>できあがり</figcaption></figure>
+</div>
+</section>
+
+<section class="scene onsen">
+<span class="where">温泉で</span>
+<h2>旅の動画にも、モザイク。</h2>
+<p>動画は1本3分までです。送り終わったら、画面を閉じて待てます。</p>
+<figure class="print photo r"><img src="/static/about/onsen-after.webp" width="860" height="860" loading="lazy" alt="雪の温泉街で手をふる夫婦。ふたりの顔はそのままで、うしろの4人の顔にモザイクがかかっている"></figure>
+</section>
+
+<section>
+<h2>使い方は3つ</h2>
+<ol class="steps">
+<li><span aria-hidden="true">1</span><div><h3>送る</h3><p>写真か動画を選びます。</p></div></li>
+<li><span aria-hidden="true">2</span><div><h3>タップする</h3><p>残したい人の顔を押します。</p></div></li>
+<li><span aria-hidden="true">3</span><div><h3>確かめて保存する</h3><p>仕上がりを見てから保存します。</p></div></li>
+</ol>
+</section>
+
+<section style="padding-top:0">
+<h2>1月1日からの料金</h2>
+<p class="lead">金額はすべて税込です。</p>
+<ul class="price">
+<li><h3>チケット <b>10枚200円</b></h3><p>写真1枚に1枚、動画1本に3枚使います。買った日から{{ticket_days}}日で期限が切れます。</p></li>
+<li><h3>スタンダード <b>月300円</b></h3><p>毎月、写真50枚と動画10本まで。</p></li>
+<li><h3>プレミアム <b>月500円</b></h3><p>月の上限なし。1日に写真100枚、動画20本、動画の合計30分まで。</p></li>
+</ul>
+</section>
+
+<section class="cond">
+<h2>12月31日までは無料</h2>
+<p class="lead">12月31日までに登録した人は、12月31日まで、枚数と本数の上限なしで使えます。</p>
+<dl>
+<div><dt>登録するとき</dt><dd>1月1日からのプランかチケットを選び、カードを登録します。</dd></div>
+<div><dt>1月1日</dt><dd>選んだプランかチケットの料金が、自動で請求されます。月額プランは、そのあとも毎月1日に自動で更新されます。チケットの自動購入は1回だけです。</dd></div>
+<div><dt>やめたいとき</dt><dd>12月31日までに、設定の「1月1日からの使い方」で取りやめると0円です。取りやめても、12月31日までは無料で使えます。</dd></div>
+</dl>
+<p class="note">人数に限りがあります。先着順で、定員になったら受付を終了します。</p>
+<p class="note">お支払い後の返金はありません。くわしい条件は、<a href="/legal/terms">利用規約</a>と<a href="/legal/tokushoho">特定商取引法に基づく表記</a>に記載されています。</p>
+</section>
+
+<section>
+<h2>気になること</h2>
+<div class="qa">
+<div><h3>顔の見つけ残しはありますか？</h3><p>あります。自動で見つけられない顔には、モザイクをかけられません。投稿の前に、自分の目で確かめてください。</p></div>
+<div><h3>カードの情報はどこに保存されますか？</h3><p>決済会社の Stripe が保管します。カード番号は、らくらくモザイクのサーバーには保存しません。</p></div>
+<div><h3>送った写真や動画は残りますか？</h3><p>元の写真と動画は、完成から24時間後に自動で消えます。完成したものは30日後に消えます。</p></div>
+<div><h3>顔を探すとき、外部の AI に送りますか？</h3><p>送りません。らくらくモザイクのサーバーの中だけで処理します。</p></div>
+<div><h3>ほかに聞きたいことがあるときは？</h3><p>Instagram の DM で聞いてください。</p><a class="in" href="https://www.instagram.com/tamago_parktips/">Instagram の DM で聞く</a></div>
+</div>
+</section>
+
+<section class="scene sea">
+<h2>次の旅の写真も、<br>気持ちよくシェア。</h2>
+<p>登録とログインには、LINEのアカウントを使います。</p>
+<div class="btns"><a class="btn pri" href="{{signup_url}}">{{signup_label}}</a><a class="btn" href="/manual/register">登録の手順を見る</a></div>
+<p class="open">LINEやInstagramの中で開いた方は、<span class="nw">Safariか</span>Chromeで開き直してください。</p>
+<div class="free"><b><span class="nw">12月31日までに登録すると、</span><span class="nw">12月31日まで無料です。</span></b><p>カードの登録が必要です。<span class="nw">1月1日から、</span>選んだプランかチケットの料金が自動で請求されます。12月31日までに取りやめれば0円です。</p></div>
+</section>
+<footer>
+<p>人物のイラストは架空のものです。モザイクは、らくらくモザイクで実際に処理したものです。</p>
+<nav aria-label="規約"><a href="/legal/terms">利用規約</a><a href="/legal/privacy">プライバシーポリシー</a><a href="/legal/tokushoho">特定商取引法に基づく表記</a></nav>
+<p>運営：Tetraris</p>
+</footer>
+</main>
+<script>
+(function(){
+  var d=document.getElementById('demo'),t=document.getElementById('tap'),u=document.getElementById('undo'),r=document.getElementById('res');
+  function set(on){
+    d.classList.toggle('on',on);
+    t.setAttribute('aria-pressed',on);
+    r.textContent=on?'残した人はそのまま。うしろの5人の顔にモザイクがかかりました。':'';
+  }
+  t.onclick=function(){set(!d.classList.contains('on'))};
+  u.onclick=function(){set(false);t.focus({preventScroll:true})};
+})();
+</script>
+</body></html>

@@ -531,6 +531,19 @@ def legal_page(name: str):
     return _render(os.path.join(WEB, "legal", name + ".html"))
 
 
+# 紹介ページのいちばん大きいボタンの行き先と文字。変えるときはここだけ
+ABOUT_SIGNUP = ("/", "登録する")
+
+
+@app.api_route("/about", methods=["GET", "HEAD"])
+def about_page():
+    """紹介ページ（ログイン不要・検索には出さない）。"""
+    html = _render(os.path.join(WEB, "about.html")).body.decode()
+    url, label = ABOUT_SIGNUP
+    return HTMLResponse(html.replace("{{signup_url}}", url).replace("{{signup_label}}", label),
+                        headers={"Cache-Control": "no-cache"})
+
+
 MANUAL = os.path.join(ROOT, "docs", "manual")
 
 
