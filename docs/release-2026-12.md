@@ -103,7 +103,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
    `tar -czf backup/code-before-2026-12.tgz app scripts web worker docs/manual requirements.txt`
    `docker tag "$(docker inspect -f '{{.Image}}' face-mosaic-app)" face-mosaic-app:before-2026-12`
 4. **コミットから送る**（作業ツリーからは送らない）: `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する
-   説明書の画像（git 管理外）は、上の「説明書の画像」の32枚を `docs/manual/img/` に別に送る
+   説明書の画像（git 管理外）は、上の「説明書の画像」の43枚を `docs/manual/img/` に別に送る
 5. **イメージを作り、アプリを入れ替える前に Stripe の商品を作る**（本番で）
    `docker compose build face-mosaic-app`
    `docker compose run --rm --no-deps face-mosaic-app python scripts/stripe_setup.py --dry-run` → 内容を見てから `--dry-run` なしで実行
@@ -128,7 +128,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
 
 **12/31 までに必ず入れる**（遅くとも 12/29）。worker のコードも変わるので、アプリと worker の両方を入れ替える。
 
-1. 第1段階の手順 1〜4 と同じ（控えの名前は `…-phase2`）。画像は「説明書の画像」の32枚（第1段階で送っていれば不要）
+1. 第1段階の手順 1〜4 と同じ（控えの名前は `…-phase2`）。画像は「説明書の画像」の43枚（第1段階で送っていれば不要）
 2. `docker compose build` → `docker compose up -d --no-deps face-mosaic-app` → `/health` を見てから `docker compose up -d --no-deps face-mosaic-worker`（表と列の追加が同時に走らないように、この順で）。worker は処理中のジョブを終えるまで止まらない（最大60分）
 3. 表と列は起動時に自動で増える（既存の値は変わらない）。確かめる: `sqlite3 -readonly data/app.db ".tables"` に `ticket_lots`・`ticket_uses`・`usage_daily`・`line_sent` がある
 4. 手動の購入と申し込みを開ける: `docker exec face-mosaic-app python scripts/settings.py set billing_start 2026-12-26`（開けたい日。空のままなら閉じている）
