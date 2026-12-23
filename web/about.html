@@ -99,6 +99,13 @@ footer{padding:24px;color:var(--sub);display:grid;gap:12px}
 footer nav{display:flex;flex-wrap:wrap;gap:0 18px}
 footer a,.in{display:inline-flex;align-items:center;min-height:44px}
 .in{font-weight:700}
+/* Instagram・LINE の中で開いた人への案内（JavaScript で足す） */
+.help{display:grid;gap:12px;margin-top:12px}
+.help p{margin:0}
+.help .btn{width:100%;font:inherit;font-weight:700;cursor:pointer}
+.help .msg{font-weight:700;text-align:center}
+.help .msg:empty{display:none}
+.help .url{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:#FFFEFB;-webkit-user-select:all;user-select:all}
 @media (max-width:350px){section{padding-left:18px;padding-right:18px}h1{font-size:27px}h2{font-size:24px}.pair{gap:10px}}
 </style>
 </head><body>
@@ -110,7 +117,7 @@ footer a,.in{display:inline-flex;align-items:center;min-height:44px}
 <p class="lead">残したい人を<wbr>タップすると、<wbr>ほかの顔に<wbr>自動で<wbr>モザイクがかかります。</p>
 <p>スマホの<wbr>ブラウザで<wbr>使えます。<wbr>インストールは<wbr>要りません。<wbr>登録と<wbr>ログインには、<wbr>LINEの<wbr>アカウントを使います。</p>
 <figure class="print photo l"><img src="/static/about/hero-after.webp" width="860" height="860" alt="古い町並みで笑うふたりの旅の写真。ふたりの顔はそのままで、うしろの5人の顔にモザイクがかかっている" fetchpriority="high"></figure>
-<div class="btns"><a class="btn pri" href="{{signup_url}}">{{signup_label}}</a><a class="btn" href="/manual/register">登録の手順を見る</a></div>
+<div class="btns"><a class="btn pri go" href="{{signup_url}}">{{signup_label}}</a><a class="btn" href="/manual/register">登録の手順を見る</a></div>
 <p class="open">LINEや<wbr>Instagramの<wbr>中で<wbr>開いた方は、<wbr>Safariか<wbr>Chromeで<wbr>開き直してください。</p>
 <div class="free"><b>12月31日までに<wbr>登録すると、<wbr>12月31日まで無料です。</b><p>カードの<wbr>登録が<wbr>必要です。<wbr>1月1日から、<wbr>選んだ<wbr>プランか<wbr>チケットの<wbr>料金が<wbr>自動で<wbr>請求されます。<wbr>12月31日までに<wbr>取りやめれば0円です。</p><p>人数に<wbr>限りがあります<wbr>（先着順）</p></div>
 </section>
@@ -204,7 +211,7 @@ footer a,.in{display:inline-flex;align-items:center;min-height:44px}
 <section class="scene sea">
 <h2>次の<wbr>旅の写真も、<wbr>気持ちよくシェア。</h2>
 <p>登録と<wbr>ログインには、<wbr>LINEの<wbr>アカウントを使います。</p>
-<div class="btns"><a class="btn pri" href="{{signup_url}}">{{signup_label}}</a><a class="btn" href="/manual/register">登録の手順を見る</a></div>
+<div class="btns"><a class="btn pri go" href="{{signup_url}}">{{signup_label}}</a><a class="btn" href="/manual/register">登録の手順を見る</a></div>
 <p class="open">LINEや<wbr>Instagramの<wbr>中で<wbr>開いた方は、<wbr>Safariか<wbr>Chromeで<wbr>開き直してください。</p>
 <div class="free"><b>12月31日までに<wbr>登録すると、<wbr>12月31日まで無料です。</b><p>カードの<wbr>登録が<wbr>必要です。<wbr>1月1日から、<wbr>選んだ<wbr>プランか<wbr>チケットの<wbr>料金が<wbr>自動で<wbr>請求されます。<wbr>12月31日までに<wbr>取りやめれば0円です。</p></div>
 </section>
@@ -224,6 +231,39 @@ footer a,.in{display:inline-flex;align-items:center;min-height:44px}
   }
   t.onclick=function(){set(!d.classList.contains('on'))};
   u.onclick=function(){set(false);t.focus({preventScroll:true})};
+})();
+(function(){ // Instagram・LINE の中で開いた人にだけ、外のブラウザで開くボタンと案内を出す
+  var ua=navigator.userAgent,ig=/Instagram/.test(ua),line=/\bLine\//.test(ua),ios=/iPhone|iPad|iPod/.test(ua);
+  if(!(ig||line)||!(ios||/Android/.test(ua)))return;
+  var b=ios?'Safari':'Chrome',go=document.querySelectorAll('a.go'),url=go[0].href,to;
+  if(line)to=url+(url.indexOf('?')<0?'?':'&')+'openExternalBrowser=1';
+  else if(ios)to='instagram://extbrowser/?url='+encodeURIComponent(url); // x-safari-https:// は Instagram の中では効かない（2026年）
+  else to='intent://'+url.replace(/^https?:\/\//,'')+'#Intent;scheme=https;action=android.intent.action.VIEW;package=com.android.chrome;S.browser_fallback_url='+encodeURIComponent(location.href.split('#')[0]+'#out')+';end';
+  [].forEach.call(go,function(a){a.href=to;if(!a.classList.contains('u'))a.textContent=b+'で開く'});
+  function copy(){
+    if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(url).catch(old);
+    return new Promise(function(ok){ok(old())});
+  }
+  function old(){
+    var t=document.createElement('textarea'),ok=false;t.value=url;t.readOnly=true;t.style.cssText='position:fixed;top:0;opacity:0';
+    document.body.appendChild(t);t.select();t.setSelectionRange(0,url.length);
+    try{ok=document.execCommand('copy')}finally{t.remove()}
+    if(!ok)throw 0;
+  }
+  [].forEach.call(document.querySelectorAll('.open'),function(p,i){
+    p.innerHTML='いまは<wbr>'+(line?'LINE':'Instagram')+'の<wbr>中で<wbr>開いています。<wbr>登録は<wbr>'+b+'で<wbr>進めてください。';
+    var h=document.createElement('div');h.className='help';if(!i)h.id='out';
+    h.innerHTML='<p>ボタンで<wbr>開かないときは、<wbr>'+(line?'画面の<wbr>メニュー<wbr><span class="nw">（「︙」や</span><wbr>共有マーク）から、':'右上の<wbr><span class="nw">「…」を</span><wbr>押して、')+'<wbr>外の<wbr>ブラウザで<wbr>開く<wbr>項目を<wbr>選んでください。<wbr>それでも<wbr>開かないときは、<wbr>URLを<wbr>コピーして<wbr>'+b+'に<wbr>貼り付けてください。</p><button class="btn" type="button">URLをコピー</button><p class="msg" role="status"></p><p class="url" hidden></p>';
+    p.insertAdjacentElement('afterend',h);
+    var m=h.querySelector('.msg'),x=h.querySelector('.url');
+    h.querySelector('button').onclick=function(){
+      m.textContent='';
+      copy().then(function(){m.textContent='コピーしました';x.hidden=true},function(){
+        m.innerHTML='コピーできませんでした。<wbr>下の<wbr>URLを<wbr>長押しして<wbr>コピーしてください。';
+        x.innerHTML=url.replace('mosaic.','mosaic.<wbr>');x.hidden=false;
+      });
+    };
+  });
 })();
 </script>
 </body></html>
