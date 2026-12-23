@@ -289,13 +289,13 @@ def _line_exchange(code, nonce, redirect_uri):
     return v["sub"], v.get("name") or "LINEユーザー", fetch_friend_flag(tok["access_token"])
 
 
-def _notify_registered(u):
+def _notify_registered(u, back=False):
     """登録・再登録の LINE（友だち追加していない人は LINE API がエラー → push 側で warning だけ）。"""
     if quota.campaign_active():
         what = f"写真{quota.setting('campaign_images')}枚・3分までの動画{quota.setting('campaign_videos')}本"
     else:
         what = f"写真{quota.PLANS['free']['images']}枚と3分までの動画1本まで"
-    kw = {"text": f"登録ありがとうございます。{billing._md(u['trial_ends_at'])}まで無料で試せます（{what}）。"}
+    kw = {"text": f"登録ありがとうございます。{billing._md(u['trial_ends_at'] - 1)}まで無料で試せます（{what}）。"}
     if quota.is_tester(u) and u.get("tester_until"):  # 新規登録でテスターになった人
         kw = {"text": f"登録ありがとうございます。{billing._md(u['tester_until'] - 1)}までテスターとして、"
                       "写真・動画の枚数と本数の上限なく使えます（動画は1本3分まで）。"
@@ -304,16 +304,20 @@ def _notify_registered(u):
         e = db.enrollment(u["id"])
         kw = {"text": f"登録ありがとうございます。1月からの使い方を選んでカードを登録すると、{billing._md(e['start_at'] - 1)}まで"
                       "無料で使えます。", "link": "/start"}
-    elif u.get("trial_ends_at") and u["trial_ends_at"] <= time.time():  # 再登録でお試しが終わっている
-        kw = {"text": "おかえりなさい。お試し期間は終了しているため、プランかチケットを選ぶと使えます。", "link": "/plans"}
+    elif u.get("trial_ends_at") and u["trial_ends_at"] <= time.time():  # 1/1 からの登録・無料の期間が終わったあとの再登録
+        kw = {"text": ("おかえりなさい。" if back else "登録ありがとうございます。") + "プランかチケットを選ぶと使えます。", "link": "/plans"}
     # ログインの画面遷移を LINE API の応答で待たせない
     threading.Thread(target=notify.push_user, args=("registered", u), kwargs=kw, daemon=True).start()
 
 
 def reactivate_user(u, name):
     """退会後の再登録。お試しは LINE アカウントごとに1回だけなので trial_ends_at は付け直さない
-    （前回が NULL のときだけ初回登録日＋7日。過去なら期限切れ＝プランを選ぶまで使えない）。"""
-    trial = u["trial_ends_at"] or ((u["created_at"] or time.time()) + db.TRIAL_DAYS * 86400)
+    （前回が NULL のときだけ初回登録日＋7日。過去なら期限切れ＝プランを選ぶまで使えない）。
+    1/1 からの登録し直しは、前回の残りがあっても無料では使えない。"""
+    now = time.time()
+    trial = u["trial_ends_at"] or quota.trial_end(u["created_at"] or now)
+    if now >= quota.day_start_ts(quota.PAID_FROM):
+        trial = min(trial, now)
     cols = {} if u.get("line_channel_no") is not None else {"line_channel_no": db.assign(u["line_user_id"])}
     cols.update(status="active", display_name=name, plan="free", hq=0, notify=1, ig_asked_at=None, agreed_at=None,
                 trial_ends_at=trial)
@@ -324,7 +328,7 @@ def reactivate_user(u, name):
         db.update_user(u["id"], **cols)
     u = db.get_user(u["id"])
     discord.usage(f"新規登録（退会後の再登録）: {discord.who(u)}")
-    _notify_registered(u)
+    _notify_registered(u, back=True)
     return u
 
 
@@ -357,9 +361,10 @@ def _login_line_user(request, line_user_id, name, friend=None):
             cols.update(line_friend=a["friend"], notify=a["friend"])
         elif no is not None and no != 1:  # ①以外の友だち状態は、その番号の Webhook（follow）で付くまで 0
             cols["line_friend"] = 0
+        now = time.time()
         try:
-            u = db.create_user(line_user_id=line_user_id, display_name=name, line_channel_no=no,
-                               trial_ends_at=time.time() + db.TRIAL_DAYS * 86400, enroll_start=free_start, **cols)
+            u = db.create_user(line_user_id=line_user_id, display_name=name, line_channel_no=no, created_at=now,
+                               trial_ends_at=quota.trial_end(now), enroll_start=free_start, **cols)
             if free_start:
                 discord.usage(f"新規登録（年内無料・カード登録待ち）: {discord.who(u)}")
             elif tester:
@@ -1272,7 +1277,8 @@ def _me(u):
     ch = db.channel(u.get("line_channel_no"))
     return {"id": u["id"], "display_name": u["display_name"], "instagram_username": u["instagram_username"],
             "notify": bool(u["notify"]), "auth_mode": config.AUTH_MODE, "plan": lim["plan"],
-            "plan_label": "チケットだけ" if quota.trial_over(u, now) and blocked is None else lim["label"],
+            "plan_label": "チケットだけ" if quota.trial_over(u, now) and blocked is None
+            else "まだ選んでいません" if blocked == "trial_expired" and quota.no_trial(u) else lim["label"],
             "hq": lim["hq"], "hq_available": lim["plan"] in quota.HQ_OPTION["plans"],
             "campaign": lim["campaign"], "tester": lim["tester"], "tester_until": u.get("tester_until"), "video_allowed": lim["video_allowed"], "video_len": lim["video_len"],
             "limits": {"images": lim["images"], "video_sec_month": lim["video_sec_month"],
@@ -1285,7 +1291,7 @@ def _me(u):
             "sub_status": "active" if u.get("sub_status") == "trialing" and (u.get("current_period_end") or 0) <= now
             else u.get("sub_status"), "trial_ends_at": trial,
             "trial_days_left": max(0, -(-int(trial - now) // 86400)) if trial else None,
-            "trial_expired": blocked == "trial_expired", "current_period_end": u.get("current_period_end"),
+            "trial_expired": blocked == "trial_expired", "no_trial": quota.no_trial(u), "current_period_end": u.get("current_period_end"),
             "cancel_at_period_end": bool(u.get("cancel_at_period_end")), "pending_plan": u.get("pending_plan"),
             "pending_hq": u.get("pending_hq"), "stripe_ready": billing.ready(), "blocked": blocked,
             "enroll": enroll.view(u, now), "billing_open": billing.ready() and quota.billing_open(now),
@@ -1394,7 +1400,8 @@ def api_agree(request: Request):
     u = require_api(request)
     if not u["agreed_at"]:
         db.update_user(u["id"], agreed_at=time.time())
-    return JSONResponse({"ok": True, "next": "/start" if quota.needs_card(u) else "/manual/overview"}, headers=NO_STORE)
+    nxt = {"card_required": "/start", "trial_expired": "/plans"}.get(quota.blocked(u), "/manual/overview")
+    return JSONResponse({"ok": True, "next": nxt}, headers=NO_STORE)
 
 
 @app.post("/api/me/notify")

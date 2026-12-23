@@ -137,7 +137,7 @@ function render(d) {
       t = d.launch_active && m ? 'いま ' + Number(m[1]) + '月' + Number(m[2]) + '日まで記念価格（この日までの申し込み）'
         : it.value ? 'いま記念価格は出していません（期限 ' + it.value + ' を過ぎています）' : 'いま記念価格は出していません（期限が空）';
     }
-    if (k === 'signup_free_until') t += d.enroll_open ? '。いまの登録は年内無料です' : '。いまの登録は通常の登録です';
+    if (k === 'signup_free_until') t += d.enroll_open ? '。いまの登録は年内無料です' : d.trial_open ? '。いまの登録は通常の登録です（お試しあり）' : '。いまの登録には無料の期間がありません（プランかチケットを選ぶと使えます）';
     if (k === 'billing_start') t += d.billing_open ? '。いま受け付けています' : '。いまは受け付けていません';
     if (k === 'campaign_on') t += d.campaign_active ? '。今日は記念期間中です' : '。今日は記念期間ではありません';
     el.textContent = t;

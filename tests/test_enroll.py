@@ -231,6 +231,7 @@ def st(monkeypatch, clock):
     with db.connect() as con:  # 前の試験の人を定期処理の対象にしない
         con.execute("DELETE FROM enrollments")
         con.execute("DELETE FROM checkout_sessions")
+        con.execute("UPDATE users SET forget_card=NULL, cancel_sub=NULL")
         con.execute("DELETE FROM settings WHERE key='enroll_sweep_last'")
     fake = FakeStripe(monkeypatch, clock)
     fake.pushed = []
@@ -282,34 +283,109 @@ def register(c, st, choice, clock):
 
 # ---------------------------------------------------------------- 登録日の境目
 
-def test_signup_on_last_day_needs_card(st, clock):
-    clock.t = jst(2026, 12, 25, 23, 59, 59)
+@pytest.mark.parametrize("when", [(2026, 12, 23), (2026, 12, 25, 23, 59, 59), (2026, 12, 26), (2026, 12, 29, 15), (2026, 12, 31, 23, 59, 59)])
+def test_signup_until_1231_needs_card(st, clock, when):
+    clock.t = jst(*when)
     c = signup()
     e = db.enrollment(c.uid)
     assert e["state"] == "need_card" and e["start_at"] == START
     u = user(c)
     assert u["role"] == "tester" and u["tester_until"] == START and u["trial_ends_at"] == START
     assert quota.blocked(u) == "card_required"
+    clock.t = START  # カードを登録しないまま 1/1 になっても、登録から7日間の無料にはならない
+    assert quota.blocked(user(c)) == "trial_expired"
 
 
-def test_signup_next_day_is_normal_trial(st, clock):
-    clock.t = jst(2026, 12, 26)
+@pytest.mark.parametrize("when", [(2027, 1, 1), (2027, 1, 1, 0, 0, 1), (2027, 3, 1, 12)])
+def test_signup_from_0101_has_no_free_period(st, clock, when):
+    clock.t = jst(*when)
     c = signup()
     assert db.enrollment(c.uid) is None
     u = user(c)
-    assert u["role"] == "user" and u["tester_until"] is None  # signup_tester_days=9 が残っていても通常登録
-    assert u["trial_ends_at"] == clock.t + 7 * 86400
+    assert u["role"] == "user" and u["tester_until"] is None  # signup_tester_days=9 が残っていてもテスターにしない
+    assert u["trial_ends_at"] == clock.t == u["created_at"] and quota.blocked(u) == "trial_expired"
+    for _ in range(100):  # 通知は別スレッドで送る
+        if st.pushed:
+            break
+        time.sleep(0.01)
+    assert st.pushed[-1] == ("registered", "登録ありがとうございます。プランかチケットを選ぶと使えます。")
+    m = c.get("/api/me").json()
+    assert m["no_trial"] and m["trial_expired"] and m["plan_label"] == "まだ選んでいません"
+    assert c.post("/api/me/agree").json()["next"] == "/plans"
     assert c.get("/start", follow_redirects=False).headers["location"] == "/plans"
+    r = c.post("/api/photos", files={"file": ("a.jpg", b"x")})
+    assert r.status_code == 403 and r.json()["detail"] == "使うには、プランかチケットを選んでください"
+    assert c.post("/api/uploads", json={"bytes": 10, "duration": 3}).status_code == 403
+    assert sys.modules["app.admin"]._contract(dict(u, tickets=0), clock.t) == "プラン未選択"
+    # 払うと使える
+    billing.grant_tickets(u, 10, "buy", f"cs_{c.uid}", f"pi_{c.uid}", 200)
+    assert quota.blocked(user(c)) is None and quota.quote(user(c), "video", 60)["tickets"] == 3
 
 
 def test_signup_window_settings(st, clock):
-    assert quota.enroll_window(jst(2026, 12, 25, 23, 59, 59)) == START
-    assert quota.enroll_window(jst(2026, 12, 26)) is None
+    assert quota.enroll_window(jst(2026, 12, 31, 23, 59, 59)) == START and quota.enroll_window(START) is None
     assert quota.enroll_window(jst(2026, 12, 23)) == START and quota.enroll_window(jst(2026, 12, 22, 23, 59, 59)) is None
-    db.set_setting("signup_free_until", "2026/12/25")  # 書き間違いで無料を広げない
+    db.set_setting("signup_free_until", "2026/12/31")  # 書き間違いで無料を広げない
     assert quota.enroll_window() is None
     db.set_setting("signup_free_until", "")
     assert quota.enroll_window() is None
+
+
+def test_trial_never_passes_0101(st, clock):
+    """年内無料を止めている間の登録でも、お試しは 1/1 を越えない。"""
+    db.set_setting("signup_free_until", "")
+    db.set_setting("signup_tester_days", "0")
+    clock.t = jst(2026, 12, 30, 12)
+    c = signup()
+    assert user(c)["trial_ends_at"] == START and quota.blocked(user(c)) is None
+    clock.t = START
+    assert quota.blocked(user(c)) == "trial_expired"
+    assert quota.trial_end(jst(2026, 12, 20, 12)) == jst(2026, 12, 27, 12)
+
+
+def test_saved_old_deadline_can_be_extended(st, clock):
+    """本番の DB に 12/25 が保存されていると既定値は効かない → 手順の settings.py set で広がる。登録済みの人は変わらない。"""
+    from scripts import settings as cli
+    c = signup()
+    register(c, st, "standard", clock)
+    before = db.enrollment(c.uid)
+    db.set_setting("signup_free_until", "2026-12-25")
+    clock.t = jst(2026, 12, 26)
+    assert quota.enroll_window() is None
+    late = signup()  # 切り替えが 26日にずれ込んだ間に、通常の登録になった人
+    assert db.enrollment(late.uid) is None
+    assert cli.main(["set", "signup_free_until", "2026-12-31"]) == 0
+    assert quota.enroll_window() == START
+    assert enroll.adopt_early_signups() >= 1 and quota.blocked(user(late)) == "card_required"  # 起動し直すと対象に入る
+    assert db.enrollment(c.uid) == before
+
+
+@pytest.mark.parametrize("how", ["cancel", "need_card", "withdraw"])
+def test_1230_signup_is_not_free_after_0101(st, clock, how):
+    """12/30 に登録して取りやめた・カードを登録しなかった・退会して登録し直した人が、1/6 まで無料で使えない。"""
+    clock.t = jst(2026, 12, 30, 12)
+    c = signup()
+    if how != "need_card":
+        register(c, st, "standard", clock)
+        assert c.post("/api/enroll/cancel").status_code == 200
+    if how == "withdraw":
+        main.withdraw_user(user(c), "unused")
+    clock.t = START
+    if how == "withdraw":
+        signup(line=c.line)
+    for t in (START, START + 60, jst(2027, 1, 5)):
+        clock.t = t
+        u = user(c)
+        assert quota.blocked(u) == "trial_expired" and not quota.is_tester(u)
+        assert quota.check_image(u) and quota.check_video(u, 10)
+    assert st.due(u["stripe_customer_id"]) == 0
+
+
+def test_rejoin_after_0101_cannot_use_leftover_trial(st, clock):
+    clock.t = jst(2027, 1, 2)
+    u = db.create_user(line_user_id=f"Uleft{int(clock.t)}", display_name="x", trial_ends_at=clock.t + 3 * 86400, status="withdrawn",
+                       created_at=clock.t - 4 * 86400)
+    assert quota.blocked(main.reactivate_user(u, "y")) == "trial_expired"
 
 
 def test_adopt_only_after_1223_signups(st, clock):
@@ -327,7 +403,7 @@ def test_adopt_only_after_1223_signups(st, clock):
     assert enroll.adopt_early_signups() == 0  # 2回目は何もしない
 
 
-def test_rejoin_until_1225_is_same_as_new(st, clock):
+def test_rejoin_until_1231_is_same_as_new(st, clock):
     c = signup()
     register(c, st, "standard", clock)
     main.withdraw_user(user(c), "unused")
@@ -335,13 +411,16 @@ def test_rejoin_until_1225_is_same_as_new(st, clock):
     clock.t = jst(2026, 12, 25, 12)
     signup(line=c.line)
     assert db.enrollment(c.uid)["state"] == "need_card" and quota.blocked(user(c)) == "card_required"
-    # 12/26 以降の登録し直しは今の決まりのまま（付け直さない）
     d = signup()
     main.withdraw_user(user(d), "unused")
-    clock.t = jst(2026, 12, 26, 0, 1)
+    clock.t = jst(2026, 12, 31, 23, 59)
     signup(line=d.line)
-    assert db.enrollment(d.uid)["state"] == "need_card"  # カードを登録しないまま使えるようにはならない
-    # 切り替え: 0 なら 12/25 までの登録し直しも対象外
+    assert db.enrollment(d.uid)["state"] == "need_card"
+    clock.t = jst(2027, 1, 1, 0, 1)
+    main.withdraw_user(user(d), "unused")
+    signup(line=d.line)
+    assert quota.blocked(user(d)) == "trial_expired"  # 1/1 からの登録し直しは、カードの登録にも無料にもならない
+    # 切り替え: 0 なら 12/31 までの登録し直しも対象外
     clock.t = jst(2026, 12, 24, 12)
     db.set_setting("signup_free_rejoin", "0")
     old = db.create_user(line_user_id=f"Uwd{int(clock.t)}", display_name="x", trial_ends_at=1.0, status="withdrawn", created_at=0.5)
@@ -509,12 +588,33 @@ def test_deadline(st, clock):
     assert len(st.subs) == 1
 
 
-def test_register_within_48h_of_start(st, clock):
-    """12/31 の夜でも登録できる（Checkout の trial_end は48時間以上先が要るので、購読は API で作っている）。"""
+@pytest.mark.parametrize("when", [(2026, 12, 30, 0, 0, 1), (2026, 12, 31, 12), (2026, 12, 31, 23, 59, 30)])
+@pytest.mark.parametrize("choice,yen", [("standard", 300), ("premium", 500), ("ticket", 200)])
+def test_register_within_48h_of_start(st, clock, when, choice, yen):
+    """48時間を切ってからの登録（Checkout の trial_end は48時間以上先が要るので、購読は API で作っている）→ 1/1 に1回だけ請求。"""
+    clock.t = jst(*when)
     c = signup()
-    clock.t = jst(2026, 12, 31, 23, 50)
-    register(c, st, "standard", clock)
-    assert st.subs[user(c)["stripe_subscription_id"]]["trial_end"] == START
+    obj = register(c, st, choice, clock)
+    msg = st.sessions[obj["id"]]["custom_text"]["submit"]["message"]
+    assert "2027年1月1日" in msg and f"{yen}円（税込）" in msg and "2026年12月31日までに取りやめれば" in msg
+    text = st.pushed[-1][1]
+    assert "1月1日に" in text and f"{yen}円" in text and "12月31日までできます" in text
+    m = c.get("/api/me").json()["enroll"]
+    assert m["notice"] is True and m["price"] == yen  # ホームにも請求の日と金額が出る
+    n = len(st.pushed)
+    assert enroll.send_notices() == 0 and len(st.pushed) == n  # 登録のときに読んだ内容を、もう一度は送らない
+    cus = user(c)["stripe_customer_id"]
+    if choice != "ticket":
+        assert [s["trial_end"] for s in st.subs.values()] == [START] and st.due(cus) == yen
+    clock.t = START + 5
+    for _ in range(2):
+        enroll.charge_due()
+        enroll.sweep_orphan_subs()
+        enroll.send_notices()
+    assert quota.blocked(user(c)) is None
+    assert (st.charged(cus), st.due(cus)) == ((200, 0) if choice == "ticket" else (0, yen))
+    if choice == "ticket":
+        assert db.ticket_balance(c.uid, clock.t) == 10
 
 
 def test_card_finished_after_start_is_not_charged(st, clock):
@@ -574,7 +674,7 @@ def test_late_update_of_replaced_subscription_is_ignored(st, clock):
 # ---------------------------------------------------------------- 受付を開けるまで・ほかの入口
 
 def test_manual_purchase_closed_until_billing_start(st, clock, monkeypatch):
-    clock.t = jst(2026, 12, 26, 12)
+    clock.t = START + 3600
     c = signup()
     db.set_setting("billing_start", "")
     r = c.post("/api/billing/checkout", json={"plan": "standard"})

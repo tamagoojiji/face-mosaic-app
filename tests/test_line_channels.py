@@ -51,7 +51,7 @@ def env(monkeypatch):
     monkeypatch.setattr(config, "LINE_MOCK", True)
     monkeypatch.setattr(config, "APP_BASE_URL", "https://example.test")
     monkeypatch.setattr(discord, "send", lambda *a, **k: True)
-    monkeypatch.setattr(main, "_notify_registered", lambda u: None)
+    monkeypatch.setattr(main, "_notify_registered", lambda u, back=False: None)
     # channel 1 は env からの取り込み（DB に行が無いときだけ）
     monkeypatch.setattr(config, "LINE_MSG_CHANNEL_ACCESS_TOKEN", TOK[1])
     monkeypatch.setattr(config, "LINE_MSG_CHANNEL_SECRET", SEC[1])

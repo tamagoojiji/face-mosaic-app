@@ -125,7 +125,7 @@ def zukai_file(request: Request, name: str):
 # ---------------------------------------------------------------- 共通の形
 
 def _contract(u, now):
-    """契約状態の表示: free / お試し残り n 日 / お試し終了 / active / canceling / past_due。"""
+    """契約状態の表示: free / お試し残り n 日 / お試し終了 / プラン未選択（1/1 からの登録）/ active / canceling / past_due。"""
     if quota.is_tester(u, now):
         if u.get("tester_until"):
             d = datetime.datetime.fromtimestamp(u["tester_until"] - 1, quota.JST)
@@ -139,6 +139,8 @@ def _contract(u, now):
     if u.get("role") == "tester":
         return "テスター終了"
     if (u.get("plan") or "free") == "free" and u.get("line_user_id") and t:
+        if quota.no_trial(u):
+            return "プラン未選択"
         return f"お試し残り {max(0, -(-int(t - now) // 86400))} 日" if t > now else "お試し終了"
     return "free"
 
@@ -255,7 +257,7 @@ def _user_detail(u):
     d = _user_row(u, st["usage"], now)
     d.update(has_line=bool(u["line_user_id"]), has_stripe_customer=bool(u["stripe_customer_id"]),
              has_subscription=bool(u["stripe_subscription_id"]), sub_status=u["sub_status"],
-             current_period_end=u["current_period_end"], trial_ends_at=u["trial_ends_at"],
+             current_period_end=u["current_period_end"], trial_ends_at=u["trial_ends_at"], no_trial=quota.no_trial(u),
              cancel_at_period_end=bool(u["cancel_at_period_end"]), pending_plan=u["pending_plan"],
              notify=bool(u["notify"]), agreed_at=u["agreed_at"], withdrawn_at=u["withdrawn_at"],
              withdraw_reason=core.WITHDRAW_REASONS.get(u["withdraw_reason"]) if u["withdraw_reason"] else None,
@@ -586,7 +588,8 @@ def _settings_view():
     return {"settings": {k: {"value": quota.setting(k), "default": quota.SETTING_DEFAULTS[k],
                              "overridden": k in saved, "label": SETTING_LABELS[k]} for k in SETTING_LABELS},
             "campaign_active": quota.campaign_active(), "launch_active": quota.launch_active(),
-            "billing_open": quota.billing_open(), "enroll_open": quota.enroll_window() is not None}
+            "billing_open": quota.billing_open(), "enroll_open": quota.enroll_window() is not None,
+            "trial_open": quota.trial_end(now := time.time()) > now}
 
 
 def _check_setting(k, v):

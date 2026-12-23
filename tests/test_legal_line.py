@@ -157,7 +157,7 @@ def test_login_saves_friend(monkeypatch):
     from starlette.requests import Request as SReq
     req = SReq({"type": "http", "method": "GET", "path": "/", "headers": [], "scheme": "http", "server": ("t", 80),
                 "query_string": b""})
-    monkeypatch.setattr(main, "_notify_registered", lambda u: None)
+    monkeypatch.setattr(main, "_notify_registered", lambda u, back=False: None)
     main._login_line_user(req, "Ufriend0", "未追加", False)
     assert db.user_by("line_user_id", "Ufriend0")["line_friend"] == 0
     main._login_line_user(req, "Ufriend9", "不明", None)

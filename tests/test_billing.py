@@ -277,7 +277,7 @@ def test_withdraw_notifies_before_status_change(client, monkeypatch):
 def test_reactivate_keeps_expired_trial(client, monkeypatch):
     import app.main as main_mod
     sent = []
-    monkeypatch.setattr(main_mod, "_notify_registered", lambda u: sent.append(u["id"]))
+    monkeypatch.setattr(main_mod, "_notify_registered", lambda u, back=False: sent.append(u["id"]))
     past = time.time() - 3 * 86400
     u = db.create_user(line_user_id="Ureg1", display_name="前回", trial_ends_at=past)
     main_mod.withdraw_user(db.get_user(u["id"]), "unused", cancel=False)
@@ -300,7 +300,7 @@ def test_blocked():
     assert quota.blocked({"plan": "video_b", "line_user_id": None, "device_id": "d", "role": "user",
                           "trial_ends_at": None, "sub_status": None}) is None
     assert quota.blocked(dict(base, plan="free", line_user_id=None, trial_ends_at=now - 1)) is None
-    assert quota.check_image(dict(base, id=999, trial_ends_at=now - 1)).startswith("お試し期間が終わりました")
+    assert quota.check_image(dict(base, id=999, trial_ends_at=now - 1)) == "使うには、プランかチケットを選んでください"
 
 
 def test_free_plan_one_video():

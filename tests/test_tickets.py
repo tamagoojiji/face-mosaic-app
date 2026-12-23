@@ -433,6 +433,8 @@ def test_notice_once_from_1228(st, clock):  # noqa: F811
     clock.t = jst(2026, 12, 28, 9, 59)
     enroll.send_notices()
     assert not st.pushed and a.get("/api/me").json()["enroll"]["notice"] is True
+    early = signup()
+    register(early, st, "ticket", clock)  # 28日の 0:00〜10:00 に登録した人にも送らない（登録のときに読んでいる）
     clock.t = jst(2026, 12, 28, 10)
     register(late, st, "standard", clock)  # この日に登録した人は、登録のときに読んでいる
     st.pushed.clear()

@@ -99,7 +99,7 @@ function subText(m) {
   if (m.sub_status === 'canceling') return m.period_last ? '解約処理中（' + md(m.period_last) + 'まで使えます）' : '解約処理中';
   if (m.sub_status === 'past_due') return 'お支払いの確認ができていません';
   if (m.ticket_only) return '月額の契約なし';
-  if (m.trial_days_left !== null) return m.trial_expired ? 'お試し期間終了' : 'お試し（あと' + m.trial_days_left + '日）';
+  if (m.trial_days_left !== null) return m.trial_expired ? (m.no_trial ? 'プランかチケットを選ぶと使えます' : 'お試し期間終了') : 'お試し（あと' + m.trial_days_left + '日）';
   return '—';
 }
 let paying = false, me = null;

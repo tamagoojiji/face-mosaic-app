@@ -121,7 +121,7 @@ function unit(label, value, tail) { const p = el('p', 'unit'); p.append(label, e
     $('enl').hidden = false;
   } else {
     $('cur').textContent = me.plan_label + (me.hq ? '＋高画質' : '') + (me.campaign ? '（リリース記念で増量中）' : '');
-    $('curs').textContent = me.trial_expired ? '無料で使える期間は終わっています' : me.ticket_only ? '' : quotaLine(me);
+    $('curs').textContent = me.trial_expired ? (me.no_trial ? '下のプランかチケットを選ぶと使えます。' : '無料で使える期間は終わっています') : me.ticket_only ? '' : quotaLine(me);
   }
   if (!open && !inFree) {
     const s = ymd(me.billing_start);

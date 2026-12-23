@@ -199,6 +199,7 @@ async function waitDone() {
   for (let i = 0; i < 20; i++) {
     try { await load(); } catch (e) { if (e.message === '401') return; }
     if (E && E.state === 'ready' && (E.registered_at || 0) >= before) { history.replaceState(null, '', '/start'); ready('カードの登録が終わりました'); return; }
+    if (E && !E.editable && ['need_card', 'canceled'].includes(E.state)) { history.replaceState(null, '', '/start'); ready('カード登録の確認が' + md(E.free_last) + 'までに終わらなかったため、自動の移行はしていません。請求もありません。'); return; }
     await new Promise(r => setTimeout(r, 1500));
   }
   $('wlead').textContent = 'まだ確認できていません。登録が済んでいれば、少し待つと反映されます。いま請求は発生していません。';

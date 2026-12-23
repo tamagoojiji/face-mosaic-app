@@ -30,7 +30,7 @@ def message(kind, job, reason=None, text=None, link=None):
         return text + _link(link or ("/plans" if kind == "ticket" else "/settings"))
     if kind == "enroll":  # 年内無料の人のカード登録・変更・取りやめ
         return text + _link("/start")
-    if kind == "registered":  # 再登録でお試しが終わっている人だけ link="/plans"
+    if kind == "registered":  # 無料の期間が無い・終わっている人だけ link="/plans"
         return text + _link(link or "/home")
     if kind == "withdrawn":  # 退会後は開ける画面がないのでリンクなし
         return text

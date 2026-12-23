@@ -40,6 +40,7 @@ TICKET = {"count": 10, "price": 200, "days": TICKET_VALID_DAYS, "image": 1, "vid
 # 年内無料の人が登録のときに選ぶもの（1/1 から自動で移る先）
 ENROLL_CHOICES = SALE + ("ticket",)
 ENROLL_FROM = "2026-12-23"  # この日（日本時間）以降の登録者が対象。それより前からのテスターには求めない
+PAID_FROM = "2027-01-01"  # この日（日本時間）以降は、登録しても無料の期間（お試し）を付けない
 # 高画質オプション（月＋500円・下のプランだけ）。解析は 1080p・30fps のまま、書き出しだけ元の解像度・fps（HDR は SDR に変換）
 HQ_OPTION = {"label": "高画質オプション", "price": 500, "plans": ("video_a", "video_b", "standard", "premium"),
              "quality": "元の解像度と fps で書き出し", "note": "HDR は通常の色（SDR）に変換して書き出し"}
@@ -56,7 +57,7 @@ SETTING_DEFAULTS = {"launch_price_until": "",  # リリース記念価格の申�
                     "signup_tester_days": "0",  # 新規登録した人をテスターにする日数（登録日を含む・0=通常の登録）
                     # 年内無料: signup_free_until までに登録した人は free_period_end まで無料（どちらもその日を含む）。
                     # signup_free_until が空なら使わない。過ぎたら通常登録（signup_tester_days より優先）
-                    "signup_free_until": "2026-12-25", "free_period_end": "2026-12-31",
+                    "signup_free_until": "2026-12-31", "free_period_end": "2026-12-31",
                     "signup_free_rejoin": "1",  # 退会した人の登録し直しも年内無料に含める 1=含める / 0=含めない
                     "billing_start": "",  # 手動の購入・新規の申し込みを受け付け始める日（日本時間 0:00・空=受け付けない）
                     "line_monthly_cap": "30",  # LINE 通知の1人あたり月の上限（契約の大事な通知は対象外）
@@ -123,6 +124,18 @@ def enroll_window(now=None):
     except ValueError:  # 書き間違いで無料を広げない
         return None
     return start if now < start else None
+
+
+def trial_end(now=None):
+    """いま登録した人（年内無料の対象でない人）のお試しの期限。PAID_FROM からの登録には付けず、その前の登録でも PAID_FROM は越えない。"""
+    now = time.time() if now is None else now
+    return max(now, min(now + db.TRIAL_DAYS * 86400, day_start_ts(PAID_FROM)))
+
+
+def no_trial(user):
+    """登録したときからお試しが無い人（1/1 からの登録）。画面の文を分けるため。"""
+    t, c = user.get("trial_ends_at"), user.get("created_at")
+    return t is not None and c is not None and t <= c
 
 
 def billing_open(now=None):
@@ -261,7 +274,7 @@ def status(user, now=None):
     return {"limits": lim, "usage": u, "usage_day": day, "remaining": _remaining(lim, u, day)}
 
 
-BLOCKED_MSG = {"trial_expired": "お試し期間が終わりました。プランかチケットを選ぶと続けて使えます",
+BLOCKED_MSG = {"trial_expired": "使うには、プランかチケットを選んでください",
                "past_due": "お支払いの確認ができていません。支払い方法を更新してください",
                "card_required": "使い方を選んでカードを登録すると使えます。ホームを開くと続きから進めます"}
 
@@ -285,7 +298,7 @@ def trial_over(user, now=None):
 
 
 def blocked(user, now=None):
-    """利用停止の理由: "trial_expired"（お試し期限切れで使えるチケットも無い）| "past_due"（決済失敗の猶予中）|
+    """利用停止の理由: "trial_expired"（無料で使える期間が無いか終わっていて、使えるチケットも無い）| "past_due"（決済失敗の猶予中）|
     "card_required"（年内無料でカード未登録）| None。"""
     if user.get("role") == "admin":
         return None

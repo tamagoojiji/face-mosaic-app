@@ -114,7 +114,7 @@ if (new URLSearchParams(location.search).get('paid') === '1') {
   p.textContent = 'お申し込みありがとうございます。使えるようになりました'; p.hidden = false;
   history.replaceState(null, '', '/home');
 }
-// 利用停止（お試し期限切れ・お支払い未確認）: 送信ボタンと残量を隠して案内だけ
+// 利用停止（無料の期間が無い・終わった・お支払い未確認）: 送信ボタンと残量を隠して案内だけ
 function showBlocked(m) {
   const $ = id => document.getElementById(id);
   $('sends').hidden = true;
@@ -126,9 +126,10 @@ function showBlocked(m) {
     $('stop').hidden = false; return;
   }
   if (m.blocked === 'trial_expired') {
-    $('stoph').textContent = e.state === 'charge_failed' && !tk.had ? 'チケットのお支払いができませんでした' : tk.had ? '使えるチケットがありません' : e.start_at ? '無料で使える期間が終わりました' : 'お試し期間が終わりました';
-    $('stopd').textContent = (e.state === 'charge_failed' && !tk.had ? '請求はしていません。自動でもう一度請求することもありません。' : '') + 'プランかチケットを選ぶと続けて使えます。'
-      + (tk.had ? 'チケットで送った分は、このまま書き出しまで進められます。' : '新しい送信と書き出しはできません。') + '完成したものは保存期限まで保存できます。';
+    const fresh = m.no_trial && !e.start_at && !tk.had;  // 1/1 からの登録で、まだ何も選んでいない人
+    $('stoph').textContent = e.state === 'charge_failed' && !tk.had ? 'チケットのお支払いができませんでした' : tk.had ? '使えるチケットがありません' : e.start_at ? '無料で使える期間が終わりました' : m.no_trial ? 'はじめに、プランかチケットを選んでください' : 'お試し期間が終わりました';
+    $('stopd').textContent = (e.state === 'charge_failed' && !tk.had ? '請求はしていません。自動でもう一度請求することもありません。' : '') + (fresh ? 'お支払いが終わると、すぐに動画と写真を送れます。' : 'プランかチケットを選ぶと続けて使えます。')
+      + (fresh ? '' : tk.had ? 'チケットで送った分は、このまま書き出しまで進められます。' : '新しい送信と書き出しはできません。') + (fresh ? '' : '完成したものは保存期限まで保存できます。');
     $('stopplan').hidden = false;
   } else {
     $('stoph').textContent = 'お支払いの確認ができていません';
