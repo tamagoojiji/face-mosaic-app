@@ -296,9 +296,11 @@ def test_signup_until_1231_needs_card(st, clock, when):
     assert quota.blocked(user(c)) == "trial_expired"
 
 
+@pytest.mark.parametrize("until", ["2026-12-31", "2026-12-25", ""])  # 締切の設定がどれでも同じ
 @pytest.mark.parametrize("when", [(2027, 1, 1), (2027, 1, 1, 0, 0, 1), (2027, 3, 1, 12)])
-def test_signup_from_0101_has_no_free_period(st, clock, when):
+def test_signup_from_0101_has_no_free_period(st, clock, when, until):
     clock.t = jst(*when)
+    db.set_setting("signup_free_until", until)
     c = signup()
     assert db.enrollment(c.uid) is None
     u = user(c)

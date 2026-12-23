@@ -179,8 +179,9 @@ function ready(msg) {
   $('ask').hidden = $('rerr').hidden = true;
   $('rfacts').hidden = c || past;
   if (c || !E.choice) {
+    if (past) { $('use').textContent = 'プランとチケットを見る'; $('use').href = '/plans'; }
     $('rh').textContent = past ? '無料の期間は終わりました' : md(E.start_at) + 'からの請求はありません';
-    $('rlead').textContent = past ? '続けて使うときは、ホームからプランかチケットを選んでください。' : '自動の請求は取りやめ済みです。' + md(E.free_last) + 'までは、このまま無料で使えます。';
+    $('rlead').textContent = past ? '続けて使うときは、プランかチケットを選んでください。' : '自動の請求は取りやめ済みです。' + md(E.free_last) + 'までは、このまま無料で使えます。';
   } else {
     $('rh').textContent = past ? E.choice_label + 'を選んでいます' : md(E.free_last) + 'まで無料で使えます';
     $('rlead').textContent = past ? '契約の状態は「設定」で確かめられます。' : md(E.start_at) + 'から ' + E.choice_label + ' に自動で移ります。';

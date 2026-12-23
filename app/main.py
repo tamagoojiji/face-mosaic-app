@@ -350,9 +350,10 @@ def _login_line_user(request, line_user_id, name, friend=None):
             return RedirectResponse("/?e=closed", status_code=303)
         no = db.assign(line_user_id)
         cols = {}
-        # 年内無料（signup_free_until）が入っている間はそちらが優先。過ぎたら通常登録
+        # 年内無料（signup_free_until）が入っている間はそちらが優先。過ぎたら通常登録。1/1 からは設定に関係なく無料の期間を付けない
         free_start = quota.enroll_window()
-        days = 0 if (quota.setting("signup_free_until") or "").strip() else quota.signup_tester_days()
+        paid = time.time() >= quota.day_start_ts(quota.PAID_FROM)
+        days = 0 if paid or (quota.setting("signup_free_until") or "").strip() else quota.signup_tester_days()
         if days > 0:
             last = datetime.datetime.now(quota.JST).date() + datetime.timedelta(days=days - 1)
             cols = {"role": "tester", "tester_until": quota.tester_until_ts(last.isoformat())}
