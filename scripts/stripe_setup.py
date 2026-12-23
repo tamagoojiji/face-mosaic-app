@@ -16,15 +16,12 @@ import stripe  # noqa: E402
 
 from app import config, db  # noqa: E402
 
-# (settings のキー, lookup_key, 商品名, 月額 円)。上4つ=リリース記念価格（高画質は記念も定価も同じ）、下3つ=定価
-# 定価は記念価格と同じ商品に足す（商品は1つ・価格が2つ）
-PRICES = (("image", "fm_image_500", "画像のみ", 500),
-          ("video_a", "fm_video_a_980", "動画A", 980),
-          ("video_b", "fm_video_b_1480", "動画B", 1480),
-          ("hq", "fm_hq_500", "高画質オプション", 500),
-          ("image_regular", "fm_image_1000", "画像のみ", 1000),
-          ("video_a_regular", "fm_video_a_1480", "動画A", 1480),
-          ("video_b_regular", "fm_video_b_1980", "動画B", 1980))
+# (settings のキー, lookup_key, 商品名, 円, 毎月か)。毎月=False は買い切り
+# 旧プラン（画像のみ・動画A・動画B）の商品は新規に売らないので、ここでは作らない・触らない（settings の価格IDも残す）
+PRICES = (("standard", "fm_standard_300", "スタンダード", 300, True),
+          ("premium", "fm_premium_500", "プレミアム", 500, True),
+          ("hq", "fm_hq_500", "高画質オプション", 500, True),
+          ("ticket", "fm_ticket10_200", "チケット10枚", 200, False))
 # 旧商品（docs/external-ids.md・2026-10-26 価格改定でアーカイブ。価格は商品の既定価格なので商品ごと止める）
 OLD_PRODUCTS = ("prod_VVLoTIM3d8p0EP", "prod_VVLpJlHhbUxKGw", "prod_VVLp4pIQb9ifqS", "prod_VVLpWvGmYuNyI9")
 WEBHOOK_ID = "we_1UVTEpCK9wiENSxsch2dg6I7"  # 2026-10-28 本番モードで発行（テスト環境の we_1UUjJ8… は本番では使わない。we_1UVT7W… は誤ってテスト環境に作ったもの・削除）
@@ -38,15 +35,24 @@ PORTAL = {"features": {"payment_method_update": {"enabled": True},
 
 
 def dry_run():
-    for key, lk, name, yen in PRICES:
-        how = "記念価格と同じ商品に追加" if key.endswith("_regular") else "無ければ作成"
-        print(f"price {key}: lookup_key={lk} 商品「{name}」 {yen}円/月（{how}）→ settings stripe_price_{key}")
+    for key, lk, name, yen, monthly in PRICES:
+        print(f"price {key}: lookup_key={lk} 商品「{name}」 {yen}円{'/月' if monthly else '（買い切り）'}（無ければ作成）→ settings stripe_price_{key}")
     print(f"旧商品のアーカイブ: {len(OLD_PRODUCTS)} 件 {', '.join(OLD_PRODUCTS)}")
     print(f"webhook {WEBHOOK_ID}: enabled_events {len(WEBHOOK_EVENTS)} 件 {', '.join(WEBHOOK_EVENTS)}")
     print("portal: 設定を1つ作成（カード変更ON・解約OFF・プラン切替OFF・請求履歴ON）→ settings stripe_portal_config"
           "（既にあれば同じ内容に同期）")
     print("dry-run: Stripe と DB には何もしていません")
     return 0
+
+
+def check_price(p, lk, yen, monthly):
+    """既存の価格が思っている内容か（金額・通貨・毎月／買い切り）。違えば止める（別の金額で売らないため）。"""
+    rec = p.get("recurring") or {}
+    ok = p["currency"] == "jpy" and p["unit_amount"] == yen and (
+        (rec.get("interval") == "month" and (rec.get("interval_count") or 1) == 1) if monthly else not rec)
+    if not ok:
+        raise SystemExit(f"lookup_key={lk} の既存の価格 {p['id']} が想定（{yen}円・{'毎月' if monthly else '買い切り'}）と違います。"
+                         "Stripe のダッシュボードで確かめてください（この価格は保存していません）")
 
 
 def run():
@@ -56,19 +62,17 @@ def run():
     stripe.api_key = config.STRIPE_SECRET_KEY
     db.init()
     made = 0
-    products = {}  # 商品名 → 商品ID（記念価格の商品に定価を足す）
-    for key, lk, name, yen in PRICES:
+    for key, lk, name, yen, monthly in PRICES:
         found = stripe.Price.list(lookup_keys=[lk], active=True, limit=1).to_dict()["data"]
         if found:
+            check_price(found[0], lk, yen, monthly)
             pid, how = found[0]["id"], "既存"
-            prod = found[0]["product"]
-            products.setdefault(name, prod if isinstance(prod, str) else prod["id"])
         else:
-            kw = {"product": products[name]} if name in products else {"product_data": {"name": name}}
-            created = stripe.Price.create(currency="jpy", unit_amount=yen, recurring={"interval": "month"},
-                                          lookup_key=lk, **kw)
-            pid, how, made = created["id"], "作成", made + 1
-            products.setdefault(name, created["product"])
+            kw = {"recurring": {"interval": "month"}} if monthly else {}
+            # idempotency_key: 作成の応答だけ届かなかったときの再実行で、商品を二重に作らない
+            pid = stripe.Price.create(currency="jpy", unit_amount=yen, lookup_key=lk, product_data={"name": name},
+                                      idempotency_key=f"fm-setup-{lk}", **kw)["id"]
+            how, made = "作成", made + 1
         db.set_setting(f"stripe_price_{key}", pid)
         print(f"price {key}: {pid}（{how}）")
     archived = 0

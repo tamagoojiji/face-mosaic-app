@@ -32,11 +32,11 @@
 <script src="/static/common.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-api('/api/me').then(m => { $('sh').textContent = m.source_hours; $('od').textContent = m.output_days; }).catch(() => { });
+api('/api/me').then(m => { if (m.enroll && m.enroll.needs_card) $('go').textContent = '同意して1月からの使い方を選ぶ'; else if (m.trial_expired) $('go').textContent = '同意してプランかチケットを選ぶ'; $('sh').textContent = m.source_hours; $('od').textContent = m.output_days; }).catch(() => { });
 $('ok').addEventListener('change', () => { $('go').disabled = !$('ok').checked; $('hint').hidden = $('ok').checked; });
 $('go').addEventListener('click', async () => {
   $('go').disabled = true;
-  try { await api('/api/me/agree', { method: 'POST' }); location.href = '/manual/quick'; }
+  try { const r = await api('/api/me/agree', { method: 'POST' }); location.href = r.next; }
   catch (e) { $('err').textContent = e.message; $('err').hidden = false; $('go').disabled = false; }
 });
 </script>

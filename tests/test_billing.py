@@ -26,7 +26,8 @@ from app.main import app  # noqa: E402
 from app.services import quota  # noqa: E402
 
 SECRET = "whsec_test"
-PRICES = {"image": "price_img", "video_a": "price_va", "video_b": "price_vb", "hq": "price_hq"}  # 記念価格
+PRICES = {"image": "price_img", "video_a": "price_va", "video_b": "price_vb", "hq": "price_hq",  # 旧プランは記念価格
+          "standard": "price_std", "premium": "price_pre", "ticket": "price_tk"}
 REGULAR = {"image": "price_img_r", "video_a": "price_va_r", "video_b": "price_vb_r"}  # 定価
 FUTURE, PAST = "2999-12-31", "2000-01-01"
 
@@ -62,6 +63,7 @@ def client():
     for k, v in REGULAR.items():
         db.set_setting(f"stripe_price_{k}_regular", v)
     db.set_setting("launch_price_until", FUTURE)
+    db.set_setting("signup_free_until", "")  # 年内無料は test_enroll.py
     return TestClient(app)
 
 
@@ -275,7 +277,7 @@ def test_withdraw_notifies_before_status_change(client, monkeypatch):
 def test_reactivate_keeps_expired_trial(client, monkeypatch):
     import app.main as main_mod
     sent = []
-    monkeypatch.setattr(main_mod, "_notify_registered", lambda u: sent.append(u["id"]))
+    monkeypatch.setattr(main_mod, "_notify_registered", lambda u, back=False: sent.append(u["id"]))
     past = time.time() - 3 * 86400
     u = db.create_user(line_user_id="Ureg1", display_name="前回", trial_ends_at=past)
     main_mod.withdraw_user(db.get_user(u["id"]), "unused", cancel=False)
@@ -298,7 +300,7 @@ def test_blocked():
     assert quota.blocked({"plan": "video_b", "line_user_id": None, "device_id": "d", "role": "user",
                           "trial_ends_at": None, "sub_status": None}) is None
     assert quota.blocked(dict(base, plan="free", line_user_id=None, trial_ends_at=now - 1)) is None
-    assert quota.check_image(dict(base, id=999, trial_ends_at=now - 1)).startswith("お試し期間が終わりました")
+    assert quota.check_image(dict(base, id=999, trial_ends_at=now - 1)) == "使うには、プランかチケットを選んでください"
 
 
 def test_free_plan_one_video():
@@ -449,27 +451,35 @@ def test_webhook_sub_updated_with_regular_price(client, calls):
     assert v["plan"] == "video_a" and v["hq"] == 1 and v["stripe_price_plan"] == REGULAR["video_a"]
 
 
-def test_api_plans_launch_display(client, launch_until, monkeypatch):
+def test_api_plans_only_new_plans_without_double_price(client, launch_until, monkeypatch):
+    """新しいプランは価格が1つだけ（記念価格の期限が入っていても二重に出さない・記念価格の印も付けない）。"""
     import app.main as main_mod
+    from app.services import billing
     u = db.create_user(line_user_id="Uplans1", display_name="x", trial_ends_at=time.time() + 86400)
     monkeypatch.setattr(main_mod, "require_api", lambda request: db.get_user(u["id"]))
-    launch_until("")  # 空なら記念価格を出さない
-    d = client.get("/api/plans").json()
-    assert d["launch"] == {"until": "", "active": False, "applies": False, "mine": False}
-    va = next(p for p in d["plans"] if p["key"] == "video_a")
-    assert va["price"] == va["regular_price"] == 1480
     launch_until(FUTURE)
     d = client.get("/api/plans").json()
-    assert d["launch"]["active"] and d["launch"]["applies"] and d["launch"]["until"] == FUTURE
-    va = next(p for p in d["plans"] if p["key"] == "video_a")
-    assert va["price"] == 980 and va["regular_price"] == 1480
-    assert [x["price"] for x in d["hq_option"]["plans"]] == [980 + 500, 1480 + 500]
-    # 記念価格で契約中なら期限後も記念価格
-    launch_until(PAST)
-    db.update_user(u["id"], launch_price=1, stripe_subscription_id="sub_p1", sub_status="active", plan="video_a")
-    d = client.get("/api/plans").json()
-    assert d["launch"]["mine"] and d["launch"]["applies"] and not d["launch"]["active"]
-    assert next(p for p in d["plans"] if p["key"] == "video_b")["price"] == 1480
+    assert [p["key"] for p in d["plans"]] == ["standard", "premium"] and "launch" not in d
+    assert all(p["price"] == p["regular_price"] for p in d["plans"])
+    assert billing.price_for(u, "standard") == "price_std"
+
+
+def test_new_plan_checkout_and_upgrade(client, calls, checkout_calls, up_stripe, launch_until, monkeypatch):
+    from app.services import billing, notify
+    monkeypatch.setattr(notify, "push_user", lambda *a, **kw: None)
+    launch_until(FUTURE)
+    u = db.create_user(line_user_id="Unewplan1", display_name="新", trial_ends_at=time.time() + 86400)
+    billing.checkout_url(u, "standard", False, "https://app")
+    assert checkout_calls[-1]["line_items"] == [{"price": "price_std", "quantity": 1}]
+    assert checkout_calls[-1]["metadata"]["launch"] == "0"
+    assert post(client, _checkout_event("n1", u, "standard", "0")).status_code == 200
+    v = db.get_user(u["id"])
+    assert v["plan"] == "standard" and v["launch_price"] == 0 and v["stripe_price_plan"] == "price_std"
+    monkeypatch.setattr(stripe.Subscription, "retrieve",
+                        lambda sid, **kw: stripe.StripeObject.construct_from(sub_obj(["price_std"]), "k"))
+    done = billing.change(v, "premium", True)
+    assert done["now"] == ["plan", "hq"] and done["monthly"] == 1000
+    assert up_stripe[-1][2]["items"] == [{"id": "si_price_std", "price": "price_pre"}, {"price": "price_hq", "quantity": 1}]
 
 
 def test_launch_active_includes_last_day(launch_until):

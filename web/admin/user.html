@@ -27,7 +27,7 @@
           <div class="fld"><label for="plan">プラン</label><select class="a-sel" id="plan"></select></div>
           <div class="fld"><span>高画質オプション</span>
             <label class="sw2"><input type="checkbox" id="hq"><span class="track" aria-hidden="true"></span><span id="hqs">OFF</span></label>
-            <span class="hint" id="hqhint">動画A・動画B のときだけ付けられます</span></div>
+            <span class="hint" id="hqhint">無料・画像のみには付けられません</span></div>
           <div class="fld"><label for="role">権限</label><select class="a-sel" id="role"><option value="user">user（利用者）</option><option value="tester">tester（テスター・上限なし）</option><option value="admin">admin（運営）</option></select></div>
           <div class="fld" id="tufld" hidden><label for="tester_until">テスターの期限（この日まで）</label><input class="a-sel" type="date" id="tester_until"></div>
           <div class="fld"><label for="line_channel_no">公式 LINE の番号</label><select class="a-sel" id="line_channel_no"></select><span class="hint">通知はこの番号の公式 LINE から届きます</span></div>
@@ -38,6 +38,18 @@
       </form>
     </section>
   </div>
+  <h2>チケット</h2>
+  <div class="a-box tbl-wrap" id="lots"></div>
+  <form class="a-box a-pad" id="tf" style="margin-top:12px" novalidate>
+    <div class="filters" style="margin:0">
+      <div class="fld"><label for="tmode">すること</label><select class="a-sel" id="tmode"><option value="">追加する</option></select></div>
+      <div class="fld"><label for="tcount">枚数</label><input class="a-in" style="width:100px" type="number" min="1" max="1000" step="1" id="tcount" value="10"></div>
+      <div class="fld"><label for="tnote">理由（記録に残ります）</label><input class="a-in" id="tnote" maxlength="200" placeholder="例: 処理の不具合のおわび"></div>
+      <button class="a-btn sec" type="submit" id="tgo">チケットを追加する</button>
+    </div>
+    <p class="hint" style="margin:8px 0 0" id="thint"></p>
+    <p class="msg" id="tmsg" role="status"></p>
+  </form>
   <h2>ジョブの履歴</h2>
   <div class="a-box tbl-wrap" id="jobs"></div>
   <h2>この人が出した通報</h2>
@@ -49,7 +61,7 @@
 <script src="/static/admin.js"></script>
 <script>
 const uid = location.pathname.split('/').filter(Boolean).pop();
-const CT = { active: '契約中', canceling: '解約処理中', past_due: 'お支払い未確認', free: '無料' };
+const CT = { trialing: '無料期間中（1/1 から契約）', active: '契約中', canceling: '解約処理中', past_due: 'お支払い未確認', free: '無料' };
 let hqPlans = [];
 function chName(d, no) { const c = d.line_channels.find(x => x.no === no); return no + (c ? ' ' + c.name : '（登録なし）'); }
 function lim(v, unit) { return v == null ? '無制限' : v + unit; }
@@ -63,16 +75,19 @@ function render(d) {
     ['状態', badge(u.status, u.status === 'active' ? 'ok' : u.status === 'stopped' ? 'bad' : '')],
     ['プラン', u.plan_label + (u.hq ? '＋高画質' : '') + (u.hq && !u.hq_effective ? '（いまのプランでは無効）' : '')],
     ['契約', [CT[u.contract] || u.contract, u.launch_price ? [' ', badge('記念価格', 'run')] : null]],
-    ['次の更新日', u.current_period_end ? day(u.current_period_end) + (u.cancel_at_period_end ? '（この日で解約）' : '') : '—'],
-    ['お試しの期限', u.plan !== 'free' ? '—（有料プランのため対象外）' : u.trial_ends_at ? day(u.trial_ends_at) : '—'],
+    ['次の更新日', u.current_period_end ? day(u.current_period_end) + (u.cancel_at_period_end ? '（前日まで使えて、この日に終わります）' : '') : '—'],
+    ['お試しの期限', u.plan !== 'free' ? '—（有料プランのため対象外）' : u.no_trial ? 'なし（1/1 からの登録）' : u.trial_ends_at ? day(u.trial_ends_at) : '—'],
     ['今月の使用量', '動画 ' + u.usage_videos + ' 本・' + mmss(u.usage_video_sec) + '（上限 ' + (u.limits.video_sec_month == null ? '無制限' : mmss(u.limits.video_sec_month)) + '）／写真 ' + u.usage_images + ' 枚（上限 ' + lim(u.limits.images, ' 枚') + '）'],
+    ['チケット', '残り ' + u.tickets + ' 枚'],
     ['LINE 連携', u.has_line ? 'あり' : 'なし'],
     ['公式 LINE', u.line_channel_no == null ? '—' : chName(d, u.line_channel_no)],
-    ['LINE 通知', u.notify ? 'オン' : 'オフ'],
+    ['LINE 通知', (u.notify ? 'オン' : 'オフ') + '・今月 ' + u.line_sent + ' 通（上限 ' + u.line_cap + '）'],
     ['Stripe 顧客', u.has_stripe_customer ? 'あり' : 'なし'],
     ['Stripe 購読', u.has_subscription ? 'あり' : 'なし'],
     ['規約への同意', u.agreed_at ? dt(u.agreed_at) : '未同意'],
   ];
+  if (u.daily) rows.splice(6, 0, ['今日の使用量', '動画 ' + u.usage_day.videos + ' 本・' + mmss(u.usage_day.video_sec) + '（上限 ' + u.daily.videos + ' 本・' + mmss(u.daily.video_sec) + '）／写真 ' + u.usage_day.images + ' 枚（上限 ' + u.daily.images + ' 枚）']);
+  if (u.enroll) rows.splice(3, 0, ['年内無料', u.enroll + (u.enroll_error ? '（' + u.enroll_error + '）' : '')]);
   if (u.withdrawn_at) rows.push(['退会', dt(u.withdrawn_at) + '・' + (u.withdraw_reason || '') + (u.withdraw_note ? '「' + u.withdraw_note + '」' : '')]);
   fill($('info'), rows.map(r => [h('dt', {}, r[0]), h('dd', {}, r[1])]));
   if (!$('plan').options.length) d.plans.forEach(p => $('plan').append(h('option', { value: p.key }, p.label)));
@@ -84,6 +99,16 @@ function render(d) {
   const locked = u.status === 'withdrawn';
   ['plan', 'hq', 'role', 'line_channel_no', 'status', 'save'].forEach(k => $(k).disabled = locked || (k === 'hq' && !hqPlans.includes($('plan').value)));
   if (locked) { $('msg').className = 'msg'; $('msg').textContent = '退会済みのため変更できません'; }
+
+  const SRC = { stripe: '購入', auto: '1/1 の自動購入', admin: '運営が追加' };
+  fill($('lots'), d.ticket_lots.length ? table(
+    [['番号', 'num'], ['付いた日', 'nw'], ['種類', 'nw'], ['枚数', 'num'], ['残り', 'num'], ['取り消し', 'num'], ['期限', 'nw'], ['金額', 'num'], ['理由']],
+    d.ticket_lots.map(x => [String(x.id), day(x.created_at), SRC[x.source] || x.source, x.qty + ' 枚', x.remaining + ' 枚', x.revoked ? x.revoked + ' 枚' : '—',
+      [day(x.last_day), x.expired ? [' ', badge('期限切れ', '')] : null], x.amount_yen == null ? '—' : x.amount_yen.toLocaleString('ja-JP') + '円', x.note || '—']))
+    : empty('チケットはまだありません', '購入した分と、下から追加した分がここに並びます'));
+  fill($('tmode'), h('option', { value: '' }, '追加する'), d.ticket_lots.filter(x => x.remaining > 0 && !x.expired).map(x => h('option', { value: String(x.id) }, '番号 ' + x.id + ' から取り消す（残り ' + x.remaining + ' 枚）')));
+  TDAYS = d.ticket_days; syncTicket();
+  ['tmode', 'tcount', 'tnote', 'tgo'].forEach(k => $(k).disabled = locked);
 
   fill($('jobs'), d.jobs.length ? table(
     [['日時', 'nw'], ['種類', 'nw'], ['状態', 'nw'], ['工程ごとの秒'], ['失敗理由', 'err-t'], ['ID', 'mono']],
@@ -98,12 +123,30 @@ function render(d) {
     d.audit.map(a => [dt(a.created_at), a.actor_id ? '#' + a.actor_id + ' ' + (a.actor_name || '') : '自動（Stripe など）', a.action, a.detail || '—']))
     : empty('記録はまだありません', 'プランの変更などをするとここに残ります'));
 }
+let TDAYS = 0;
+function syncTicket() {
+  const rv = $('tmode').value;
+  $('tgo').textContent = rv ? 'チケットを取り消す' : 'チケットを追加する';
+  $('tgo').className = 'a-btn ' + (rv ? 'danger' : 'sec');
+  $('thint').textContent = rv ? '選んだ番号の残りから減らします。Stripe の返金はしません（返金するときは Stripe の画面で別に行う）。' : '期限は今日から ' + TDAYS + ' 日です。請求はしません。';
+}
+$('tmode').addEventListener('change', syncTicket);
+$('tf').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const lot = $('tmode').value, n = Number($('tcount').value), note = $('tnote').value;
+  $('tmsg').textContent = ''; $('tgo').disabled = true;
+  try {
+    render(await api('/admin/api/users/' + uid + '/tickets' + (lot ? '/' + lot + '/revoke' : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: n, note }) }));
+    $('tnote').value = ''; $('tmsg').className = 'msg ok'; $('tmsg').textContent = n + ' 枚を' + (lot ? '取り消しました' : '追加しました') + '（記録に残しました）';
+  } catch (e) { $('tmsg').className = 'msg err'; $('tmsg').textContent = e.message; }
+  $('tgo').disabled = false;
+});
 function syncHq() {
   const ok = hqPlans.includes($('plan').value);
   $('hq').disabled = !ok;
   if (!ok) $('hq').checked = false;
   $('hqs').textContent = $('hq').checked ? 'ON' : 'OFF';
-  $('hqhint').textContent = ok ? '元の解像度・fps で書き出します' : '動画A・動画B のときだけ付けられます';
+  $('hqhint').textContent = ok ? '元の解像度・fps で書き出します' : '無料・画像のみには付けられません';
 }
 function syncTester() { $('tufld').hidden = $('role').value !== 'tester'; }
 $('role').addEventListener('change', syncTester);

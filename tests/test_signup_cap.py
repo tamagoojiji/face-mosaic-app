@@ -32,6 +32,7 @@ def env(monkeypatch):
     monkeypatch.setattr(config, "LINE_MOCK", True)
     monkeypatch.setattr(discord, "send", lambda *a, **k: True)
     monkeypatch.setattr(notify, "push_user", lambda *a, **k: None)
+    db.set_setting("signup_free_until", "")  # 年内無料は test_enroll.py
     yield
     db.set_setting("signup_remaining", "")
     db.set_setting("signup_tester_days", "0")

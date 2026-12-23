@@ -26,7 +26,7 @@ legend{font-size:13px;font-weight:600;padding:0;margin-bottom:4px}
   <p class="msg err" id="err" role="alert" hidden></p>
   <form id="f" novalidate>
     <section class="a-box a-pad">
-      <h2 style="margin-top:0">リリース記念価格（有料プラン）</h2>
+      <h2 style="margin-top:0">リリース記念価格（旧プラン・新規の販売は終了）</h2>
       <div class="form-grid">
         <div class="fld"><label for="launch_price_until">申し込み期限（この日を含む・空なら記念価格は出さず定価だけ）</label>
           <div class="unit"><input class="a-in d" type="date" id="launch_price_until"></div>
@@ -52,12 +52,30 @@ legend{font-size:13px;font-weight:600;padding:0;margin-bottom:4px}
       </div>
     </section>
     <section class="a-box a-pad" style="margin-top:16px">
+      <h2 style="margin-top:0">年内無料と受付の開始</h2>
+      <div class="form-grid">
+        <div class="fld"><label for="signup_free_until">年内無料の登録の締切（この日を含む・空なら使わない）</label>
+          <div class="unit"><input class="a-in d" type="date" id="signup_free_until"></div>
+          <span class="hint" data-k="signup_free_until"></span></div>
+        <div class="fld"><label for="free_period_end">無料の最終日（翌日 0:00 から選んだものへ移る）</label>
+          <div class="unit"><input class="a-in d" type="date" id="free_period_end"></div>
+          <span class="hint" data-k="free_period_end"></span></div>
+        <div class="fld"><label for="billing_start">チケット購入・申し込みの受付開始日（空なら受け付けない）</label>
+          <div class="unit"><input class="a-in d" type="date" id="billing_start"></div>
+          <span class="hint" data-k="billing_start"></span></div>
+        <div class="fld"><label for="line_monthly_cap">LINE 通知の1人あたり月の上限（契約・支払いの通知は対象外）</label>
+          <div class="unit"><input class="a-in n" type="number" min="0" step="1" id="line_monthly_cap"><span>通</span></div>
+          <span class="hint" data-k="line_monthly_cap"></span></div>
+      </div>
+      <p class="hint" style="margin:12px 0 0">すでに登録した人の無料の最終日は、ここを変えても変わりません。</p>
+    </section>
+    <section class="a-box a-pad" style="margin-top:16px">
       <h2 style="margin-top:0">新規登録</h2>
       <div class="form-grid">
         <div class="fld"><label for="signup_remaining">新規登録の残り枠（空=制限なし・登録のたびに1減る・0で受付停止）</label>
           <div class="unit"><input class="a-in n" type="number" min="0" step="1" id="signup_remaining"><span>人</span></div>
           <span class="hint" data-k="signup_remaining"></span></div>
-        <div class="fld"><label for="signup_tester_days">新規登録した人をテスターにする日数（0=通常の登録）</label>
+        <div class="fld"><label for="signup_tester_days">新規登録した人をテスターにする日数（0=通常の登録・年内無料の締切が入っている間と、2027/1/1 からの登録には使わない）</label>
           <div class="unit"><input class="a-in n" type="number" min="0" step="1" id="signup_tester_days"><span>日</span></div>
           <span class="hint" data-k="signup_tester_days"></span></div>
         <div class="fld"><span>完成の LINE 通知（できました）</span>
@@ -95,8 +113,8 @@ legend{font-size:13px;font-weight:600;padding:0;margin-bottom:4px}
 <script src="/static/common.js"></script>
 <script src="/static/admin.js"></script>
 <script>
-const UNIT = { campaign_images: ' 枚', campaign_videos: ' 本', source_retention_hours: ' 時間', output_retention_days: ' 日', idle_warn_hours: ' 時間', idle_delete_hours: ' 時間', signup_remaining: ' 人', signup_tester_days: ' 日' };
-const SHOW = { launch_price_until: v => v || '指定なし', campaign_on: v => v === '1' ? 'ON' : 'OFF', notify_done: v => v === '1' ? 'ON' : 'OFF', mosaic_default: v => v === 'glass' ? 'すりガラス' : 'ブロック粗め', campaign_from: v => v || '指定なし', signup_remaining: v => v === '' ? '制限なし' : v + ' 人' };
+const UNIT = { campaign_images: ' 枚', campaign_videos: ' 本', source_retention_hours: ' 時間', output_retention_days: ' 日', idle_warn_hours: ' 時間', idle_delete_hours: ' 時間', signup_remaining: ' 人', signup_tester_days: ' 日', line_monthly_cap: ' 通' };
+const SHOW = { launch_price_until: v => v || '指定なし', campaign_on: v => v === '1' ? 'ON' : 'OFF', notify_done: v => v === '1' ? 'ON' : 'OFF', mosaic_default: v => v === 'glass' ? 'すりガラス' : 'ブロック粗め', campaign_from: v => v || '指定なし', signup_free_until: v => v || '使わない', free_period_end: v => v || '指定なし', billing_start: v => v || '受け付けない', signup_remaining: v => v === '' ? '制限なし' : v + ' 人' };
 const fmt = (k, v) => (SHOW[k] ? SHOW[k](v) : v + (UNIT[k] || ''));
 function render(d) {
   const s = d.settings;
@@ -104,7 +122,7 @@ function render(d) {
   $('campaign_on_s').textContent = $('campaign_on').checked ? 'ON' : 'OFF';
   $('notify_done').checked = s.notify_done.value === '1';
   $('notify_done_s').textContent = $('notify_done').checked ? 'ON' : 'OFF';
-  ['launch_price_until', 'campaign_from', 'campaign_to', 'campaign_images', 'campaign_videos', 'source_retention_hours', 'output_retention_days', 'idle_warn_hours', 'idle_delete_hours', 'signup_remaining', 'signup_tester_days']
+  ['launch_price_until', 'campaign_from', 'campaign_to', 'campaign_images', 'campaign_videos', 'source_retention_hours', 'output_retention_days', 'idle_warn_hours', 'idle_delete_hours', 'signup_remaining', 'signup_tester_days', 'signup_free_until', 'free_period_end', 'billing_start', 'line_monthly_cap']
     .forEach(k => $(k).value = s[k].value);
   document.querySelector('input[name=mosaic_default][value=' + (s.mosaic_default.value === 'glass' ? 'glass' : 'block') + ']').checked = true;
   document.querySelectorAll('.hint[data-k]').forEach(el => {
@@ -119,6 +137,8 @@ function render(d) {
       t = d.launch_active && m ? 'いま ' + Number(m[1]) + '月' + Number(m[2]) + '日まで記念価格（この日までの申し込み）'
         : it.value ? 'いま記念価格は出していません（期限 ' + it.value + ' を過ぎています）' : 'いま記念価格は出していません（期限が空）';
     }
+    if (k === 'signup_free_until') t += d.enroll_open ? '。いまの登録は年内無料です' : d.trial_open ? '。いまの登録は通常の登録です（お試しあり）' : '。いまの登録には無料の期間がありません（プランかチケットを選ぶと使えます）';
+    if (k === 'billing_start') t += d.billing_open ? '。いま受け付けています' : '。いまは受け付けていません';
     if (k === 'campaign_on') t += d.campaign_active ? '。今日は記念期間中です' : '。今日は記念期間ではありません';
     el.textContent = t;
   });
@@ -129,7 +149,7 @@ $('f').addEventListener('submit', async ev => {
   ev.preventDefault();
   $('msg').textContent = ''; $('save').disabled = true;
   const body = { campaign_on: $('campaign_on').checked ? '1' : '0', notify_done: $('notify_done').checked ? '1' : '0', mosaic_default: document.querySelector('input[name=mosaic_default]:checked').value };
-  ['launch_price_until', 'campaign_from', 'campaign_to', 'campaign_images', 'campaign_videos', 'source_retention_hours', 'output_retention_days', 'idle_warn_hours', 'idle_delete_hours', 'signup_remaining', 'signup_tester_days']
+  ['launch_price_until', 'campaign_from', 'campaign_to', 'campaign_images', 'campaign_videos', 'source_retention_hours', 'output_retention_days', 'idle_warn_hours', 'idle_delete_hours', 'signup_remaining', 'signup_tester_days', 'signup_free_until', 'free_period_end', 'billing_start', 'line_monthly_cap']
     .forEach(k => body[k] = $(k).value);
   try {
     const d = await api('/admin/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

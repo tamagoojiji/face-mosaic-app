@@ -67,6 +67,7 @@ input[type=password],input[type=text]{width:100%;height:56px;border:1.5px solid 
   padding:0 var(--s4);font:inherit;font-size:17px;color:var(--fg);background:var(--paper)}
 textarea,select{font:inherit;font-size:16px;color:var(--fg);background:var(--paper);border:1.5px solid var(--line-strong);border-radius:var(--radius)}
 input:focus-visible,button:focus-visible,a:focus-visible,label:focus-within,textarea:focus-visible,select:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+h1[tabindex="-1"]:focus,h2[tabindex="-1"]:focus{outline:none} /* 読み上げのために移すだけで、操作する所ではない */
 label.field{display:block;font-weight:600;margin:0 0 var(--s2)}
 
 /* 選ぶ行（ラジオ・チェック）: 枠つきの行。選ぶと枠が青・面が淡い青・文字が太字 */

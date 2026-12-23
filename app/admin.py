@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from . import config, db
 from . import main as core
-from .services import discord, monitor, quota, retention, review
+from .services import discord, enroll, monitor, quota, retention, review
 
 router = APIRouter(prefix="/admin")
 NOT_FOUND = "Not Found"  # 存在しないページと同じ応答
@@ -125,18 +125,22 @@ def zukai_file(request: Request, name: str):
 # ---------------------------------------------------------------- 共通の形
 
 def _contract(u, now):
-    """契約状態の表示: free / お試し残り n 日 / お試し終了 / active / canceling / past_due。"""
-    if u.get("role") == "tester":
-        if not quota.is_tester(u, now):
-            return "テスター終了"
+    """契約状態の表示: free / お試し残り n 日 / お試し終了 / プラン未選択（1/1 からの登録）/ active / canceling / past_due。"""
+    if quota.is_tester(u, now):
         if u.get("tester_until"):
             d = datetime.datetime.fromtimestamp(u["tester_until"] - 1, quota.JST)
             return f"テスター（{d.month}/{d.day}まで）"
         return "テスター"
-    if u.get("sub_status") in ("active", "canceling", "past_due"):
+    if u.get("sub_status") in ("active", "trialing", "canceling", "past_due"):
         return u["sub_status"]
     t = u.get("trial_ends_at")
+    if quota.trial_over(u, now) and u.get("tickets"):
+        return "チケットのみ"
+    if u.get("role") == "tester":
+        return "テスター終了"
     if (u.get("plan") or "free") == "free" and u.get("line_user_id") and t:
+        if quota.no_trial(u):
+            return "プラン未選択"
         return f"お試し残り {max(0, -(-int(t - now) // 86400))} 日" if t > now else "お試し終了"
     return "free"
 
@@ -155,7 +159,16 @@ def _user_row(u, usage, now):
             "tester_until": u.get("tester_until"), "tester_until_date": _tester_until_date(u),
             "usage_video_sec": (usage or {}).get("video_seconds_used") or 0,
             "usage_images": (usage or {}).get("image_count") or 0, "created_at": u["created_at"],
-            "line_channel_no": u.get("line_channel_no")}
+            "line_channel_no": u.get("line_channel_no"), "tickets": u.get("tickets", 0), "enroll": _enroll_text(u.get("enroll"))}
+
+
+ENROLL_STATES = {"need_card": "カード登録待ち", "ready": "1/1 から {}", "canceled": "取りやめ済み", "charging": "{} を決済中",
+                 "started": "{} に移行済み", "charge_failed": "{} の決済失敗"}
+
+
+def _enroll_text(e):
+    """年内無料の人の状態（対象でない人は None）。"""
+    return ENROLL_STATES[e["state"]].format(enroll.label(e["choice"]) if e["choice"] else "") if e else None
 
 
 def _job_row(j, users=None):
@@ -226,6 +239,10 @@ def api_users(request: Request, q: str = "", status: str = "", plan: str = ""):
     month = quota.month_of()
     usage = {r["user_id"]: r for r in _rows("SELECT * FROM usage WHERE month=?", (month,))}
     now = time.time()
+    tickets = db.ticket_balances(now)
+    enrolls = {e["user_id"]: e for e in _rows("SELECT * FROM enrollments")}
+    for u in users:
+        u.update(tickets=tickets.get(u["id"], 0), enroll=enrolls.get(u["id"]))
     return _ok({"users": [_user_row(u, usage.get(u["id"]), now) for u in users], "month": month,
                 "plans": [{"key": k, "label": quota.PLANS[k]["label"]} for k in quota.PLAN_ORDER]})
 
@@ -234,22 +251,33 @@ def _user_detail(u):
     now = time.time()
     st = quota.status(u)
     lim = st["limits"]
+    lots = db.ticket_lots(u["id"])
+    e = db.enrollment(u["id"])
+    u = dict(u, enroll=e, tickets=sum(r["remaining"] for r in lots if r["expires_at"] > now))
     d = _user_row(u, st["usage"], now)
     d.update(has_line=bool(u["line_user_id"]), has_stripe_customer=bool(u["stripe_customer_id"]),
              has_subscription=bool(u["stripe_subscription_id"]), sub_status=u["sub_status"],
-             current_period_end=u["current_period_end"], trial_ends_at=u["trial_ends_at"],
+             current_period_end=u["current_period_end"], trial_ends_at=u["trial_ends_at"], no_trial=quota.no_trial(u),
              cancel_at_period_end=bool(u["cancel_at_period_end"]), pending_plan=u["pending_plan"],
              notify=bool(u["notify"]), agreed_at=u["agreed_at"], withdrawn_at=u["withdrawn_at"],
              withdraw_reason=core.WITHDRAW_REASONS.get(u["withdraw_reason"]) if u["withdraw_reason"] else None,
              withdraw_note=u["withdraw_note"], hq_effective=lim["hq"],
              limits={"images": lim["images"], "video_sec_month": lim["video_sec_month"],
                      "video_count_month": lim["video_count_month"]},
-             usage_videos=st["usage"]["video_count"])
+             usage_videos=st["usage"]["video_count"], daily=lim.get("daily"),
+             usage_day={"images": st["usage_day"]["image_count"], "videos": st["usage_day"]["video_count"],
+                        "video_sec": st["usage_day"]["video_seconds_used"]},
+             line_sent=db.line_count(u["id"], quota.day_of(now)[:7]), line_cap=quota.line_cap(),
+             enroll_error=(e or {}).get("charge_error"))
     jobs = _rows("SELECT * FROM jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 100", (u["id"],))
     reports = _rows("SELECT * FROM reports WHERE user_id=? ORDER BY created_at DESC LIMIT 100", (u["id"],))
     audit = _rows("SELECT a.*, u.display_name AS actor_name FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id "
                   "WHERE a.target=? ORDER BY a.created_at DESC LIMIT 100", (f"user:{u['id']}",))
-    return {"user": d, "jobs": [_job_row(j) for j in jobs],
+    ticket_rows = [{"id": r["id"], "qty": r["qty"], "remaining": r["remaining"], "revoked": r["revoked"],
+                    "last_day": r["expires_at"] - 1, "expired": r["expires_at"] <= now, "source": r["source"],
+                    "amount_yen": r["amount_yen"], "note": r["note"], "created_at": r["created_at"],
+                    "has_payment": bool(r["pay_ref"])} for r in reversed(lots)]
+    return {"user": d, "ticket_lots": ticket_rows, "ticket_days": quota.TICKET_VALID_DAYS, "jobs": [_job_row(j) for j in jobs],
             "reports": [_report_row(r, {}, {j["id"]: j for j in jobs}) for r in reports], "audit": audit,
             "plans": [{"key": k, "label": quota.PLANS[k]["label"]} for k in quota.PLAN_ORDER],
             "hq_plans": list(quota.HQ_OPTION["plans"]),
@@ -285,7 +313,7 @@ async def api_user_update(request: Request, uid: int):
     if new["plan"] not in quota.PLANS:
         raise HTTPException(400, "プランを選び直してください")
     if new["hq"] and new["plan"] not in quota.HQ_OPTION["plans"]:
-        raise HTTPException(400, "高画質オプションは動画A・動画B のときだけ付けられます")
+        raise HTTPException(400, "高画質オプションは、このプランには付けられません")
     if new["role"] not in ROLES or new["status"] not in STATUSES:
         raise HTTPException(400, "権限・状態を選び直してください")
     if u["id"] == admin["id"] and (new["role"] != "admin" or new["status"] != "active"):
@@ -303,6 +331,46 @@ async def api_user_update(request: Request, uid: int):
         changes = "・".join(f"{k} {a}→{c}" for k, (a, c) in diff.items())
         discord.usage(f"運営が利用者を変更: {discord.who(db.get_user(u['id']))}（{changes}）")
     return _ok(dict(_user_detail(db.get_user(u["id"])), changed=list(diff)))
+
+
+def _ticket_body(b):
+    try:
+        n = int(b.get("count"))
+    except (TypeError, ValueError):
+        n = 0
+    if not 1 <= n <= 1000:
+        raise HTTPException(400, "枚数は 1〜1000 の数字で入れてください")
+    note = str(b.get("note") or "").strip()[:200]
+    if not note:
+        raise HTTPException(400, "理由を入れてください（記録に残します）")
+    return n, note
+
+
+@router.post("/api/users/{uid}/tickets")
+async def api_ticket_add(request: Request, uid: int):
+    """運営によるチケットの追加（期限は購入と同じ日数）。"""
+    admin = require_admin(request, api=True)
+    u = _target_user(uid)
+    n, note = _ticket_body(await core._json_body(request))
+    if u["status"] == "withdrawn":
+        raise HTTPException(400, "退会済みの利用者には追加できません")
+    lot = db.add_ticket_lot(uid, n, quota.ticket_expiry(), "admin", note=note)
+    db.audit(admin["id"], "admin.ticket_add", f"user:{uid}", json.dumps({"lot": lot, "count": n, "note": note}, ensure_ascii=False))
+    discord.usage(f"運営がチケットを追加: {discord.who(u)} {n}枚（{note}）")
+    return _ok(_user_detail(db.get_user(uid)))
+
+
+@router.post("/api/users/{uid}/tickets/{lot_id}/revoke")
+async def api_ticket_revoke(request: Request, uid: int, lot_id: int):
+    """運営による取り消し（その購入分の残りから減らす）。"""
+    admin = require_admin(request, api=True)
+    u = _target_user(uid)
+    n, note = _ticket_body(await core._json_body(request))
+    if not db.revoke_tickets(uid, lot_id, n):
+        raise HTTPException(409, "残りの枚数より多く取り消せません。画面を読み込み直して確かめてください")
+    db.audit(admin["id"], "admin.ticket_revoke", f"user:{uid}", json.dumps({"lot": lot_id, "count": n, "note": note}, ensure_ascii=False))
+    discord.usage(f"運営がチケットを取り消し: {discord.who(u)} {n}枚（{note}）")
+    return _ok(_user_detail(db.get_user(uid)))
 
 
 # ---------------------------------------------------------------- ジョブ
@@ -508,27 +576,35 @@ SETTING_LABELS = {
     "mosaic_default": "モザイクの標準",
     "signup_remaining": "新規登録の残り枠（空=制限なし・登録のたびに1減る・0で受付停止）",
     "signup_tester_days": "新規登録した人をテスターにする日数（0=通常の登録）",
+    "signup_free_until": "年内無料の登録の締切", "free_period_end": "年内無料の最終日",
+    "billing_start": "購入・申し込みの受付開始日", "line_monthly_cap": "LINE 通知の1人あたり月の上限",
     "notify_done": "完成の LINE 通知",
 }
+DATE_SETTINGS = ("campaign_from", "campaign_to", "launch_price_until", "signup_free_until", "free_period_end", "billing_start")
 
 
 def _settings_view():
     saved = db.all_settings()
     return {"settings": {k: {"value": quota.setting(k), "default": quota.SETTING_DEFAULTS[k],
                              "overridden": k in saved, "label": SETTING_LABELS[k]} for k in SETTING_LABELS},
-            "campaign_active": quota.campaign_active(), "launch_active": quota.launch_active()}
+            "campaign_active": quota.campaign_active(), "launch_active": quota.launch_active(),
+            "billing_open": quota.billing_open(), "enroll_open": quota.enroll_window() is not None,
+            "trial_open": quota.trial_end(now := time.time()) > now}
 
 
 def _check_setting(k, v):
     if k in ("campaign_on", "notify_done"):
         return v in ("0", "1")
-    if k in ("campaign_from", "campaign_to", "launch_price_until"):
-        return v == "" or bool(DATE_RE.match(v))
+    if k in DATE_SETTINGS:
+        try:
+            return v == "" or bool(DATE_RE.match(v)) and bool(quota.day_start_ts(v))
+        except ValueError:  # 2026-02-30 など
+            return False
     if k == "mosaic_default":
         return v in ("block", "glass")
     if k == "signup_remaining":
         return v == "" or v.isdigit()
-    if k == "signup_tester_days":
+    if k in ("signup_tester_days", "line_monthly_cap"):
         return v.isdigit()
     try:
         n = float(v)
@@ -556,6 +632,8 @@ async def api_settings_update(request: Request):
     merged = {k: new.get(k, quota.setting(k)) for k in SETTING_LABELS}
     if merged["campaign_from"] and merged["campaign_to"] and merged["campaign_from"] > merged["campaign_to"]:
         raise HTTPException(400, "リリース記念の終了日は開始日より後にしてください")
+    if merged["signup_free_until"] and not merged["signup_free_until"] <= merged["free_period_end"]:
+        raise HTTPException(400, "年内無料の最終日は、登録の締切と同じ日か後にしてください")
     if float(merged["idle_warn_hours"]) >= float(merged["idle_delete_hours"]):
         raise HTTPException(400, "放置の再通知は、削除するまでの時間より短くしてください")
     diff = {k: [quota.setting(k), v] for k, v in new.items() if quota.setting(k) != v}
