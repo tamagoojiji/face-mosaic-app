@@ -321,7 +321,7 @@ def reactivate_user(u, name):
     cols = {} if u.get("line_channel_no") is not None else {"line_channel_no": db.assign(u["line_user_id"])}
     cols.update(status="active", display_name=name, plan="free", hq=0, notify=1, ig_asked_at=None, agreed_at=None,
                 trial_ends_at=trial)
-    start = quota.enroll_window()
+    start = quota.enroll_window(now)
     if start and quota.setting("signup_free_rejoin") == "1" and u["role"] != "admin":  # 年内無料は登録し直しも新規と同じ
         db.start_enrollment(u["id"], start, **cols)
     else:
@@ -351,8 +351,9 @@ def _login_line_user(request, line_user_id, name, friend=None):
         no = db.assign(line_user_id)
         cols = {}
         # 年内無料（signup_free_until）が入っている間はそちらが優先。過ぎたら通常登録。1/1 からは設定に関係なく無料の期間を付けない
-        free_start = quota.enroll_window()
-        paid = time.time() >= quota.day_start_ts(quota.PAID_FROM)
+        now = time.time()  # 判定と登録日時を同じ時刻でそろえる（途中で 1/1 をまたいでも食い違わない）
+        free_start = quota.enroll_window(now)
+        paid = now >= quota.day_start_ts(quota.PAID_FROM)
         days = 0 if paid or (quota.setting("signup_free_until") or "").strip() else quota.signup_tester_days()
         if days > 0:
             last = datetime.datetime.now(quota.JST).date() + datetime.timedelta(days=days - 1)
@@ -362,7 +363,6 @@ def _login_line_user(request, line_user_id, name, friend=None):
             cols.update(line_friend=a["friend"], notify=a["friend"])
         elif no is not None and no != 1:  # ①以外の友だち状態は、その番号の Webhook（follow）で付くまで 0
             cols["line_friend"] = 0
-        now = time.time()
         try:
             u = db.create_user(line_user_id=line_user_id, display_name=name, line_channel_no=no, created_at=now,
                                trial_ends_at=quota.trial_end(now), enroll_start=free_start, **cols)

@@ -333,6 +333,18 @@ def test_signup_window_settings(st, clock):
     assert quota.enroll_window() is None
 
 
+def test_saved_later_deadline_does_not_reopen_free_period(st, clock):
+    """締切と最終日を1月末にした設定が残っていても、1/1 からの登録は年内無料にならない。"""
+    db.set_setting("free_period_end", "2027-01-31")
+    db.set_setting("signup_free_until", "2027-01-31")
+    clock.t = START
+    c = signup()
+    assert db.enrollment(c.uid) is None and quota.blocked(user(c)) == "trial_expired"
+    main.withdraw_user(user(c), "unused")
+    signup(line=c.line)
+    assert db.enrollment(c.uid) is None and quota.blocked(user(c)) == "trial_expired"
+
+
 def test_trial_never_passes_0101(st, clock):
     """年内無料を止めている間の登録でも、お試しは 1/1 を越えない。"""
     db.set_setting("signup_free_until", "")

@@ -112,8 +112,11 @@ def _date_setting(key):
 
 
 def enroll_window(now=None):
-    """いま登録した人が年内無料の対象なら、有料が始まる時刻（無料の最終日の翌日 0:00 JST）。対象外は None。"""
+    """いま登録した人が年内無料の対象なら、有料が始まる時刻（無料の最終日の翌日 0:00 JST）。対象外は None。
+    PAID_FROM からの登録は、設定の日付を先に延ばしてあっても対象にしない。"""
     now = time.time() if now is None else now
+    if now >= day_start_ts(PAID_FROM):
+        return None
     until, end = _date_setting("signup_free_until"), _date_setting("free_period_end")
     if not until or not end:
         return None
