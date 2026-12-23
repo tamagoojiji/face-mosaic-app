@@ -20,7 +20,7 @@
 
 ### B. 入れ替える
 
-5. `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する。git に無い画像は、下の「説明書の画像」の32枚を `docs/manual/img/` に別に送る
+5. `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する。git に無い画像は、下の「説明書の画像」の43枚（取説32枚＋登録の手順11枚）を `docs/manual/img/` に別に送る
 6. `docker compose build`
 7. Stripe の価格を作る: `docker compose run --rm --no-deps face-mosaic-app python scripts/stripe_setup.py --dry-run` → 内容を見て `--dry-run` なしで実行 → もう一度実行して「価格の作成 0 件」。ID を `docs/external-ids.md` に書く
 8. アプリ: `docker compose up -d --no-deps face-mosaic-app` → `/health`
@@ -65,7 +65,7 @@ DB の控えから戻すのは、DB が壊れたときだけ（控えのあと�
 
 ## 説明書の画像（git に無いので別に送る）
 
-置き場所は本番の `docs/manual/img/`。**次の32枚を全部、`docker compose build` の前に送る**（コンテナに写すので、あとから送っても出ない）。元は、この変更を作った作業ツリー `guides-2026-12` の `docs/manual/img/`（ここにしか無い。**作業ツリーを消す前に、master の作業フォルダの `docs/manual/img/` へ写しておく**）。
+置き場所は本番の `docs/manual/img/`。**次の32枚と、その下の登録の手順の11枚を全部、`docker compose build` の前に送る**（コンテナに写すので、あとから送っても出ない）。元は、この変更を作った作業ツリー `guides-2026-12` の `docs/manual/img/`（ここにしか無い。**作業ツリーを消す前に、master の作業フォルダの `docs/manual/img/` へ写しておく**）。
 送り方（画像のあるリポジトリのルートで）: `scp docs/manual/img/g-*.png root@5.104.86.10:/opt/docker/face-mosaic-app/docs/manual/img/` → 本番で `ls docs/manual/img/g-*.png | wc -l` が 32
 
 `g-agree.png g-child-done.png g-child-tap.png g-home.png g-instagram.png g-login.png g-photo-check.png g-photo-done.png g-photo-export.png g-photo-save.png g-photo-select.png g-photo-send.png g-photo-tap.png g-solo-done.png g-solo-pick.png g-top-dance-tap.png g-top-dance.png g-top-family-tap.png g-top-family.png g-type-block.png g-type-glass.png g-vchild-done.png g-vchild-review.png g-vchild-tap.png g-video-done.png g-video-export.png g-video-go.png g-video-options.png g-video-review.png g-video-select.png g-video-tap.png g-video-wait.png`
@@ -74,18 +74,19 @@ DB の控えから戻すのは、DB が壊れたときだけ（控えのあと�
 
 `r-after.png r-agree.png r-card.png r-change.png r-choose.png r-confirm.png r-done.png r-next.png r-reception.png r-setting.png r-stop.png`
 
-- `r-choose`・`r-confirm`・`r-after`・`r-done` は本番のスクショから切り出したもの。ほかは手元のアプリの画面
+- 反映後は `/manual/register` が 200 で、画像が全部出ることも見る
+- `r-choose`・`r-after`・`r-done` は本番のスクショから切り出したもの。ほかは手元のアプリの画面
 - 本番にある前からの画像（`01-login.png`〜`35-settings-canceling-row.png`・`howto.mp4`・`quality-compare*`）は、旧説明書に戻すときのために消さない。撮り直した `23-plans.png` などは送らなくてよい（旧説明書は出さないため）
 - `docs/guides/` は送らない（パンフレットと素材の出典。アプリからは出さない）
 - 旧説明書に戻すとき: `app/main.py` の `manual_page` の転送をやめ、許可する名前に `quick`・`guide` を戻す
 
 ### 登録の手順（`/manual/register`）を外すとき
 
-年内無料の登録は 12/25 まで。ページの最初に対象の期間を書いてあるので、26日以降も急いで外さなくてよい（自動では切り替わらない）。外すときは次の3つを直し、アプリだけ入れ替える。
+年内無料の登録は 2026-12-31 まで（日本時間）。ページの最初に対象の期間を書いてあるので、1/1 を過ぎてもすぐに誤解にはならないが、自動では切り替わらない。1/1 のあとに次の3つを直し、アプリだけ入れ替える。
 
 1. `app/main.py` の `manual_page`: 許可する名前から `register` を消し、`quick`・`guide` と同じ転送の行に足す（配った URL を開いた人が `/manual/overview` へ移る）
-2. `docs/manual/overview.html`: 手順1「登録する」の「画像つきの登録の手順」の1文を消す
-3. `tests/test_manual.py`: `register` の試験を消し、転送の試験に足す
+2. `docs/manual/overview.html`: 手順1「登録する」の「画像つきの登録の手順もあります」の1文を消す
+3. `tests/test_manual.py`: `test_register_page` を消し、`register` を転送の試験に足す。`test_release_list_has_every_image` の `("register",)` と、この文書の `r-*` の一覧の行も消す（一覧と使う画像がそろわないと落ちる）
 
 ---
 

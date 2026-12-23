@@ -76,11 +76,10 @@ def text(name):
 
 def test_contract_and_hq_notes():
     t = text("overview")
-    for want in ("7日を過ぎると、次の更新日に自動で退会になり、写真と動画も消えます", "2026年12月23日から25日まで（日本時間）に LINE で登録", "取りやめると請求はなく、12月31日までは無料",
+    for want in ("7日を過ぎると、次の更新日に自動で退会になり、写真と動画も消えます", "2026年12月23日から31日まで（日本時間）に LINE で登録", "取りやめると請求はなく、12月31日までは無料",
                  "元の写真・動画完成から24時間", "完成した写真・動画30日", "確認の途中3時間", "送信の途中で止めた動画24時間"):
         assert want in t, want
-    trial = quota.PLANS["free"]
-    assert f"写真{trial['images']}枚と動画{trial['video_count_month']}本まで無料" in t
+    assert "1月1日からの登録無料のお試しは付きません。プランかチケットを選んで支払うと使えます" in t
     v = text("video")
     for want in ("スマホで見るだけなら、ほとんど分かりません", "1080p・30コマで撮った動画は、付けても同じ", "HDR の動画は、付けても普通の色",
                  "約13分", "ほかの人の動画も待つ"):
@@ -96,14 +95,14 @@ def test_register_page():
         assert href in r.text, href
     t = text("register")
     s, p, k, d = quota.PLANS["standard"], quota.PLANS["premium"], quota.TICKET, quota.PLANS["premium"]["daily"]
-    for want in ("2026年12月23日〜25日に登録し、カードの登録まで終えた人は、12月31日まで無料", "2027年1月1日に、選んだものへ自動で移り、登録したカードに自動で請求します",
-                 "12月31日までに取りやめれば、請求はありません", "26日以降に登録する人は対象外", "いまの請求は0円",
+    for want in ("2026年12月23日から31日までに登録し、カードの登録まで終えた人は、12月31日まで無料", "2027年1月1日に、選んだものへ自動で移り、登録したカードに自動で請求します",
+                 "12月31日までに取りやめれば、請求はありません", "1月1日からの登録は対象外", "いまの請求は0円",
                  f"スタンダード　月{s['price']}円写真 月{s['images']}枚・動画 月{s['video_count_month']}本", f"プレミアム　月{p['price']}円",
                  f"写真{d['images']}枚・動画{d['videos']}本・動画の合計{d['video_sec'] // 60}分", f"チケット{k['count']}枚　{k['price']}円",
                  f"写真1枚に{k['image']}枚、動画1本に{k['video']}枚", f"付いた日から{k['days']}日"):
         assert want in t, want
-    assert (quota.ENROLL_FROM, quota.SETTING_DEFAULTS["signup_free_until"], quota.SETTING_DEFAULTS["free_period_end"]) == \
-        ("2026-12-23", "2026-12-25", "2026-12-31")
+    for page in (t, text("overview")):  # 12/31 の登録まで同じ条件。25日で終わるように読める書き方をしない
+        assert not re.search(r"2[56]日|クリスマス|今だけ|急いで|お試しになります", page)
     screens = ""
     for f in ("login", "welcome", "agree", "start", "settings", "home"):
         with open(os.path.join(ROOT, f"web/{f}.html"), encoding="utf-8") as fp:
