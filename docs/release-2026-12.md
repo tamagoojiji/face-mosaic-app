@@ -2,10 +2,46 @@
 
 実行はオーナーの指示が出てから。サーバーと場所は CLAUDE.md の「本番反映」と同じ（以下「本番」）。`<COMMIT>` は反映するコミット。
 
-## まとめて1回で反映する（この手順を使う）
+## 差分の反映: 年内無料を 12/31 の登録まで広げる（2ad4e5a が動いている本番に出す）
+
+**12/25 のうちに終える。** 登録は開いたまま、カードを登録した人がいる前提の手順。表と列、Stripe の価格、worker は変わらないので、**入れ替えるのはアプリだけ**（数秒止まる。その間の Stripe の通知は Stripe が送り直す）。`<COMMIT>` は反映するコミット、「設定」は下と同じ略。
+
+変わること: 12/26〜12/31 の登録も年内無料・1/1 からの登録は無料の期間なし・`/manual/register`（登録の手順）・規約3本の対象日。すでに登録した人の状態と契約には触らない。
+
+**間に合わないときは、手順4の設定だけ先に入れる**（いまの本番のコードでも、これだけで 12/31 の登録まで年内無料になる。アプリの再起動は要らない）。残りは 12/31 のうちに出す（出さないと、1/1 からの登録に無料7日が付く）。
+
+1. 本番のファイルが 2ad4e5a と同じか確かめる（違ったら止めて相談）
+2. 控え
+   - DB: `sqlite3 data/app.db ".backup backup/app-before-1231.db"` → `sqlite3 backup/app-before-1231.db "PRAGMA integrity_check;"` が `ok`
+   - いまの人数: `sqlite3 -readonly data/app.db "SELECT state, choice, COUNT(*) FROM enrollments GROUP BY 1,2"` を控える
+   - コード: `tar -czf backup/code-before-1231.tgz app scripts web worker docs/manual requirements.txt`
+   - イメージ: `docker tag "$(docker inspect -f '{{.Image}}' face-mosaic-app)" face-mosaic-app:before-1231`。元のイメージ名も控える: `docker inspect -f '{{.Config.Image}}' face-mosaic-app`
+   - 設定: `設定 list` の結果を控える（値の後ろに「（既定）」が無いものは DB に保存されている）
+3. 送って入れ替える
+   - `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する
+   - git に無い画像 `r-*.png` 11枚を `docs/manual/img/` に送る（下の「説明書の画像」）。`ls docs/manual/img/r-*.png | wc -l` が 11、`g-*.png` が 32
+   - `docker compose build face-mosaic-app` → `docker compose up -d --no-deps face-mosaic-app` → `/health` と `docker ps`
+4. 設定（**保存されているかどうかに関係なく、必ず入れる**。DB に 2026-12-25 が保存されていると、コードの既定値は効かないため）
+   - `設定 set signup_free_until 2026-12-31`
+   - `設定 set signup_tester_days 0`（本番は 9 が入っている。いまは使われないが、`signup_free_until` を空にすると、新しい人が9日間無料のテスターになってしまう）
+   - `設定 list` で `signup_free_until=2026-12-31`・`free_period_end=2026-12-31`・`signup_free_rejoin=1`・`billing_start=2026-12-26`（空だと、1/1 からの人が買えない）
+   - 反映が 12/26 0:00 を過ぎ、その間に登録した人がいたら、設定のあとに `docker compose restart face-mosaic-app`（起動のときに年内無料の対象へ入れる。その人が先にチケットを買っていても、カードの登録までは使えなくなるので、登録した人に知らせる）
+5. 確かめる
+   - 手順2の人数の `ready` が減っていない。`SELECT COUNT(*) FROM enrollments WHERE start_at != 1798729200` が 0（全員 2027-01-01 0:00 日本時間のまま）
+   - `/legal/terms`・`/legal/tokushoho` に「12月23日から31日まで」が出て「25日まで」が無い。`/manual/register` が 200 で画像が全部出る
+   - カードを登録済みの1人の `/start` の表示が、反映の前と同じ
+   - `docker logs face-mosaic-app` に「年内無料の定期処理 … 失敗」が無い
+   - 登録の枠: `設定 get signup_remaining` と、通知用 LINE の空き（`LINE list`）。どちらかが 0 だと登録できない。増やすのはオーナーが決める
+6. あとで見る: **12/26 の最初の登録**で `/start`（カード登録）が出る。**1/1 の最初の登録**で「はじめに、プランかチケットを選んでください」が出て、使えないまま購入に進める。12/28 と 1/1 の確認は、下の E と同じ
+
+**戻し方**: 2ad4e5a へは、カードを登録した人がいても戻せる（同じプランと契約の作りなので、1/1 の請求も動く）。`code-before-1231.tgz` を展開 → `docker tag face-mosaic-app:before-1231 <元のイメージ名>` → `docker compose up -d --no-build --no-deps face-mosaic-app`。DB と設定は戻さない（`signup_free_until` を 12/25 に戻すと、12/26 からの人が年内無料にならない）。戻したままにするのは 12/31 まで（1/1 からの登録に無料7日が付くため）。2ad4e5a より前のコードには戻さない。
+
+---
+
+## まとめて1回で反映する（初回。2ad4e5a の反映に使った手順）
 
 第1・第2段階を同時に入れる。登録は、確認が全部終わってから開ける（それまで `signup_remaining=0`・LINE④は「使う」OFF）。
-年内無料の対象は 12/23〜12/25（日本時間）に LINE で登録した人なので、**12/25 のうちに D まで終える**（12/26 以降に開けると、新しい人は通常のお試し7日になる）。すでに登録済みの人のためだけでも 12/29 が限度。
+年内無料の対象は 12/23〜12/31（日本時間）に LINE で登録した人。登録した人が 12/28 の事前の知らせを受け取れるように、遅くとも 12/27 のうちに D まで終える。
 `billing_start` は 2026-12-26 で決定済み。以下の「設定」は `docker exec face-mosaic-app python scripts/settings.py`、「LINE」は `docker exec face-mosaic-app python scripts/line_channels.py` の略。
 
 ### A. 控えを取る（本番はまだ変わらない）
@@ -25,7 +61,7 @@
 7. Stripe の価格を作る: `docker compose run --rm --no-deps face-mosaic-app python scripts/stripe_setup.py --dry-run` → 内容を見て `--dry-run` なしで実行 → もう一度実行して「価格の作成 0 件」。ID を `docs/external-ids.md` に書く
 8. アプリ: `docker compose up -d --no-deps face-mosaic-app` → `/health`
 9. worker: `docker compose up -d --no-deps face-mosaic-worker`（必ずアプリのあと。処理中の動画を終えるまで最大60分待つ）→ `docker ps` で2つとも動いている
-10. 設定: `設定 set billing_start 2026-12-26` → `設定 list` で `signup_free_until=2026-12-25`・`free_period_end=2026-12-31`・`signup_free_rejoin=1`・`line_monthly_cap=30`
+10. 設定: `設定 set billing_start 2026-12-26`・`設定 set signup_free_until 2026-12-31`・`設定 set signup_tester_days 0` → `設定 list` で `signup_free_until=2026-12-31`・`free_period_end=2026-12-31`・`signup_free_rejoin=1`・`line_monthly_cap=30`
 
 ### C. 確かめる（登録を開ける前）
 
@@ -48,7 +84,8 @@
 
 ### E. あとで見る日
 
-- **12/26 0:00 すぎ**: 新しい登録に `/start` のカード登録が出ない・プランの画面から購入できる
+- **12/26 0:00 すぎ**: 新しい登録に、これまでどおり `/start` のカード登録が出る・前からのテスターがプランの画面から購入できる
+- **1/1 0:00 すぎ**: 新しい登録に `/start` のカード登録が出ず、「はじめに、プランかチケットを選んでください」が出て、購入できる
 - **12/28 の昼・1/1 の 0:10 と 2:00**: 下の第2段階の手順 6・7
 
 ### 戻し方
@@ -109,7 +146,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
    `docker compose run --rm --no-deps face-mosaic-app python scripts/stripe_setup.py --dry-run` → 内容を見てから `--dry-run` なしで実行
    price ID が4つ出ること。もう一度実行して「価格の作成 0 件」になること。ID を `docs/external-ids.md` に書く
 6. **設定を見る**: `docker compose run --rm --no-deps face-mosaic-app python scripts/settings.py list`
-   `signup_free_until=2026-12-25`・`free_period_end=2026-12-31`・`signup_free_rejoin=1`・`billing_start=`（空）が（既定）で出ればよい。`signup_tester_days=9` は残っていてもよい（年内無料が優先で、12/26 以降も使われない）
+   `signup_free_until=2026-12-31`・`free_period_end=2026-12-31`・`signup_free_rejoin=1`・`billing_start=`（空）が（既定）で出ればよい。`signup_tester_days=9` は残っていても使われない（年内無料が優先）が、`signup_free_until` を空にすると効くので 0 にしておく
 7. **アプリだけ入れ替える**: `docker compose up -d --no-deps face-mosaic-app`
 8. **確かめる**
    - `docker ps`（名前が `face-mosaic-app`）と `/health`
