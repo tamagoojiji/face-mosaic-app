@@ -63,10 +63,10 @@ def test_notice_page_still_served(monkeypatch, tmp_path):
 def test_release_list_has_every_image():
     """git に入らない画像なので、反映手順の一覧と3本が使う画像がずれないようにする。"""
     used = set()
-    for name in PAGES:
+    for name in PAGES + ("register",):
         used |= set(re.findall(r'src="img/([^"]+)"', c.get("/manual/" + name).text))
     with open(os.path.join(ROOT, "docs/release-2026-12.md"), encoding="utf-8") as f:
-        listed = set(re.search(r"^`(g-[^`]+)`$", f.read(), re.M).group(1).split())
+        listed = {n for line in re.findall(r"^`([gr]-[^`]+)`$", f.read(), re.M) for n in line.split()}
     assert used == listed and all(re.fullmatch(r"[0-9a-z-]+\.png", n) for n in used)
 
 
@@ -85,6 +85,32 @@ def test_contract_and_hq_notes():
     for want in ("スマホで見るだけなら、ほとんど分かりません", "1080p・30コマで撮った動画は、付けても同じ", "HDR の動画は、付けても普通の色",
                  "約13分", "ほかの人の動画も待つ"):
         assert want in v, want
+
+
+def test_register_page():
+    """登録の手順: 対象の期間・自動の請求・取りやめが書いてあり、金額とボタン名がコードと合う。"""
+    r = c.get("/manual/register")
+    assert r.status_code == 200 and "{{" not in r.text
+    assert 'href="register.html"' in c.get("/manual/overview").text
+    for href in ('href="/"', 'href="photo.html"', 'href="video.html"', 'href="https://www.instagram.com/tamago_parktips/"'):
+        assert href in r.text, href
+    t = text("register")
+    s, p, k, d = quota.PLANS["standard"], quota.PLANS["premium"], quota.TICKET, quota.PLANS["premium"]["daily"]
+    for want in ("2026年12月23日〜25日に登録し、カードの登録まで終えた人は、12月31日まで無料", "2027年1月1日に、選んだものへ自動で移り、登録したカードに自動で請求します",
+                 "12月31日までに取りやめれば、請求はありません", "26日以降に登録する人は対象外", "いまの請求は0円",
+                 f"スタンダード　月{s['price']}円写真 月{s['images']}枚・動画 月{s['video_count_month']}本", f"プレミアム　月{p['price']}円",
+                 f"写真{d['images']}枚・動画{d['videos']}本・動画の合計{d['video_sec'] // 60}分", f"チケット{k['count']}枚　{k['price']}円",
+                 f"写真1枚に{k['image']}枚、動画1本に{k['video']}枚", f"付いた日から{k['days']}日"):
+        assert want in t, want
+    assert (quota.ENROLL_FROM, quota.SETTING_DEFAULTS["signup_free_until"], quota.SETTING_DEFAULTS["free_period_end"]) == \
+        ("2026-12-23", "2026-12-25", "2026-12-31")
+    screens = ""
+    for f in ("login", "welcome", "agree", "start", "settings", "home"):
+        with open(os.path.join(ROOT, f"web/{f}.html"), encoding="utf-8") as fp:
+            screens += fp.read()
+    for label in ("LINEでログインする", "受付の公式 LINE を友だち追加する", "金額と条件を確かめる", "カードの登録が終わりました",
+                  "選んだものを変える", "1月1日からの自動の請求を取りやめる", "公式アカウントを追加する"):
+        assert label in t and label in screens, label
 
 
 def test_prices_match_code():
