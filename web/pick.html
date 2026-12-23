@@ -10,7 +10,8 @@ body{overflow-x:hidden}
 #hd .lead{font-size:14px;margin:0 0 var(--s3)}
 .tools{display:flex;align-items:center;gap:var(--s2)}
 .opt{display:flex;align-items:center;gap:var(--s2);font-size:14px;color:var(--fg);min-height:44px;cursor:pointer}
-.opt input{width:20px;height:20px;margin:0;accent-color:var(--pri)}
+.opt input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--pri)}
+#lowlabel{word-break:keep-all;line-height:1.4}  /* 狭い画面では <wbr> の所で2行に折る */
 .zoom{margin-left:auto;display:flex;gap:6px}
 .zoom button{min-width:44px;min-height:44px;font:inherit;font-size:20px;border-radius:var(--radius-sm);border:1.5px solid var(--line);background:var(--paper);color:var(--fg);cursor:pointer}
 #sc{overflow:auto;touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch;background:var(--dark)}
@@ -46,7 +47,7 @@ body{overflow-x:hidden}
     <label><input type="radio" name="st" value="blur"><span><span class="m">すりガラス</span><span class="d">ぼかして隠す</span></span></label>
   </fieldset>
   <div class="tools">
-    <label class="opt"><input type="checkbox" id="low"><span id="lowlabel">自信の低い枠も表示</span></label>
+    <label class="opt"><input type="checkbox" id="low"><span id="lowlabel">顔かもしれない<wbr>所にも<wbr>枠を出す</span></label>
     <div class="zoom"><button id="zo" type="button" aria-label="縮小">－</button><button id="zi" type="button" aria-label="拡大">＋</button></div>
   </div>
 </div>
