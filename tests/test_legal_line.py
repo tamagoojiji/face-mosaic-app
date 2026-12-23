@@ -89,11 +89,13 @@ def test_webhook_secret_unset(monkeypatch):
     assert post(c, [{"type": "follow", "replyToken": "rt"}], signature="bad").status_code == 200
 
 
-def test_webhook_follow_no_reply(monkeypatch):
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("follow では返信しない"))
+def test_webhook_follow_replies_once(monkeypatch):
+    """登録前の人の follow には、返信 API で1通だけ返す（文は test_line_channels.py で確かめる）。"""
+    urls = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, **k: urls.append(req.full_url) or FakeResp())
     c = TestClient(main.app)
     r = post(c, [{"type": "follow", "replyToken": "rt-1", "source": {"type": "user", "userId": "Ufollow"}}])
-    assert r.status_code == 200
+    assert r.status_code == 200 and urls == [main.notify.REPLY_URL]
 
 
 def test_webhook_follow_friend_on(monkeypatch):
