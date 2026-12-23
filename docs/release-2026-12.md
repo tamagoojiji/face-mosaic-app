@@ -24,7 +24,7 @@
 4. 設定（**保存されているかどうかに関係なく、必ず入れる**。DB に 2026-12-25 が保存されていると、コードの既定値は効かないため）
    - `設定 set signup_free_until 2026-12-31`
    - `設定 set signup_tester_days 0`（本番は 9 が入っている。いまは使われないが、年内に `signup_free_until` を空にすると、新しい人が9日間のテスターになる。1/1 からの登録には、設定に関係なく付かない）
-   - `設定 list` で `signup_free_until=2026-12-31`・`free_period_end=2026-12-31`・`signup_free_rejoin=1`・`billing_start=2026-12-26`（空だと、1/1 からの人が買えない）
+   - `設定 list` で `signup_free_until=2026-12-31`・`free_period_end=2026-12-31`（**先の日付だと、年内に登録した人の無料と請求の日もそこまで延びる**）・`signup_free_rejoin=1`・`billing_start=2026-12-26`（空だと、1/1 からの人が買えない）
    - 反映が 12/26 0:00 を過ぎ、その間に登録した人がいたら、設定のあとに `docker compose restart face-mosaic-app`（起動のときに年内無料の対象へ入れる。その人が先にチケットを買っていても、カードの登録までは使えなくなるので、登録した人に知らせる）
 5. 確かめる
    - 手順2の人数の `ready` が減っていない。`SELECT COUNT(*) FROM enrollments WHERE start_at != 1798729200` が 0（全員 2027-01-01 0:00 日本時間のまま）

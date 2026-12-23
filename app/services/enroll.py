@@ -40,7 +40,7 @@ def adopt_early_signups():
         return 0
     if now >= start:
         return 0
-    ids = db.users_without_enrollment(quota.day_start_ts(quota.ENROLL_FROM), t1)
+    ids = db.users_without_enrollment(quota.day_start_ts(quota.ENROLL_FROM), min(t1, quota.day_start_ts(quota.PAID_FROM)))
     for uid in ids:
         db.start_enrollment(uid, start)
         db.audit(None, "enroll.adopt", f"user:{uid}", None)

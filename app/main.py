@@ -356,7 +356,7 @@ def _login_line_user(request, line_user_id, name, friend=None):
         paid = now >= quota.day_start_ts(quota.PAID_FROM)
         days = 0 if paid or (quota.setting("signup_free_until") or "").strip() else quota.signup_tester_days()
         if days > 0:
-            last = datetime.datetime.now(quota.JST).date() + datetime.timedelta(days=days - 1)
+            last = datetime.datetime.fromtimestamp(now, quota.JST).date() + datetime.timedelta(days=days - 1)
             cols = {"role": "tester", "tester_until": quota.tester_until_ts(last.isoformat())}
         tester = bool(cols)
         if a and a["channel_no"] == no:  # 登録前にその番号を follow 済み（Webhook で記録）

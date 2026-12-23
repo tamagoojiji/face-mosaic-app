@@ -339,6 +339,7 @@ def test_saved_later_deadline_does_not_reopen_free_period(st, clock):
     db.set_setting("signup_free_until", "2027-01-31")
     clock.t = START
     c = signup()
+    enroll.adopt_early_signups()  # 起動し直しても対象に入らない
     assert db.enrollment(c.uid) is None and quota.blocked(user(c)) == "trial_expired"
     main.withdraw_user(user(c), "unused")
     signup(line=c.line)
