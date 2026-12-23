@@ -7,7 +7,8 @@
 html,body{margin:0;padding:0}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 :root{--bg:#FBFCFD;--soft:#EAF1FA;--surface:#F1F4F8;--line:#D5DCE6;--fg:#14284A;--sub:#4A5872;--pri:#0E62BC;--on:#FBFCFD;--keep:#11703A;--warn:#B5431A;color-scheme:light}
-body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);background:var(--bg);font-size:16px;line-height:1.6;word-break:auto-phrase;overflow-wrap:anywhere}
+/* 改行: 文節の切れ目の <wbr> でだけ折る（Safari は auto-phrase が効かない）。最後の行に数文字だけ残らないよう、文末は離さない */
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);background:var(--bg);font-size:16px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;line-break:strict}
 p,h1,h2,h3,ul,figure{margin:0}
 a{color:var(--pri)}
 .nw{white-space:nowrap}
@@ -55,41 +56,41 @@ dd{margin:0}
 <div class="top"><b>取扱説明書</b><a href="/home">アプリのホームへ</a></div>
 <nav aria-label="取扱説明書"><a href="overview.html">はじめに</a><a href="photo.html">写真</a><a href="video.html" aria-current="page">動画</a></nav>
 <main class="page">
-<header><h1>動画にモザイクをかける</h1>
-<p class="lead">1本3分まで、3GBまでです。</p>
+<header><h1>動画に<wbr>モザイクをかける</h1>
+<p class="lead">1本3分まで、<wbr>3GBまでです。</p>
 </header>
-<p style="margin-top:4px"><a class="jump" href="#child">子どもの顔だけを隠す手順を見る</a></p>
-<section class="step"><h3><span class="num">1</span>動画を選ぶ</h3><img src="img/g-video-select.png" alt="動画を送る画面の「動画を選ぶ」" width="780" height="960"><p>ホームの「動画を送る」から「動画を選ぶ」を押します。選ぶとすぐに送信が始まります。</p><p><b>送り終わるまで、画面を開いたままにします。</b></p></section>
-<section class="step"><h3><span class="num">2</span>顔が見つかるのを待つ</h3><img src="img/g-video-wait.png" alt="順番待ちの画面。前の件数と完了の目安が出ている" width="780" height="1440"><p>目安の時間が画面に出ます。<b>ここからは閉じても大丈夫です。</b></p><p class="sub">公式 LINE を友だち追加していると、顔を選べるようになったときに LINE で届きます。</p></section>
-<section class="step"><h3><span class="num">3</span>残す人をタップ</h3><img src="img/g-video-tap.png" alt="場面の写真でダンサーをタップして枠が緑になった画面" width="780" height="1600"><p><span class="k">緑は、そのまま残る顔</span><br><span class="m">ほかの顔には、モザイクがかかる</span></p><p>左右に動かすと別の場面が出ます。</p><img src="img/g-video-go.png" alt="「決定して確認へ進む」のボタン" width="780" height="322"><p>選んだら「決定して確認へ進む」を押します。</p></section>
-<section class="step"><h3><span class="num">4</span>一覧で確認する</h3><img src="img/g-video-review.png" alt="「モザイクをかける予定」の一覧。靴の画像をタップしている" width="780" height="1528"><p>モザイクがいらないものが混じっていたら、タップします。上の例では、靴を外しています。</p><p>「かけない予定」も開き、隠したい顔があればタップします。</p><img src="img/g-video-options.png" alt="確認する顔の数とモザイクの種類を選ぶところ" width="780" height="456"><p>上のほうで、一覧に出す顔の数とモザイクの種類を選べます。顔の数は「すべて」のままにします。一覧の上に「遠くの小さい顔」と出たら、押して開き、確かめます。</p></section>
-<section class="step"><h3><span class="num">5</span>書き出す</h3><img src="img/g-video-export.png" alt="「かけない予定」の一覧と「1080p で書き出す」のボタン" width="780" height="980"><p>「1080p で書き出す」を押すと、モザイクのかかった動画ができます。待つ間は閉じても大丈夫です。</p><p class="sub">高画質オプションを付けている人は、「元の画質で書き出す」も選べます。<a class="jump" href="#hq">高画質オプションの注意点</a></p></section>
-<section class="step"><h3><span class="num">6</span>確かめて保存する</h3><img src="img/g-video-done.png" alt="できあがった動画と「動画に保存する」のボタン" width="780" height="1880"><p class="check">自動で見つけられない顔もあります。<br>投稿の前に、仕上がりを自分の目で確かめてください。</p><p>最後まで再生し、よければ「動画に保存する」を押します。iPhone は、次に開く画面で「ビデオを保存」を選びます。</p></section>
+<p style="margin-top:4px"><a class="jump" href="#child"><span>子どもの顔だけを<wbr>隠す手順を見る</span></a></p>
+<section class="step"><h3><span class="num">1</span>動画を選ぶ</h3><img src="img/g-video-select.png" alt="動画を送る画面の「動画を選ぶ」" width="780" height="960"><p>ホームの<wbr><span class="nw">「動画を送る」から</span><wbr><span class="nw">「動画を選ぶ」を</span><wbr>押します。<wbr>選ぶと<wbr>すぐに<wbr>送信が<wbr>始まります。</p><p><b>送り終わるまで、<wbr>画面を<wbr>開いたままにします。</b></p></section>
+<section class="step"><h3><span class="num">2</span><span>顔が見つかるのを<wbr>待つ</span></h3><img src="img/g-video-wait.png" alt="順番待ちの画面。前の件数と完了の目安が出ている" width="780" height="1440"><p>目安の時間が<wbr>画面に<wbr>出ます。<wbr><b>ここからは<wbr>閉じても<wbr>大丈夫です。</b></p><p class="sub"><span class="nw">公式 LINE を</span><wbr>友だち追加していると、<wbr>顔を<wbr>選べるように<wbr>なったときに <span class="nw">LINE で届きます。</span></p></section>
+<section class="step"><h3><span class="num">3</span><span>残す人を<wbr>タップ</span></h3><img src="img/g-video-tap.png" alt="場面の写真でダンサーをタップして枠が緑になった画面" width="780" height="1600"><p><span class="k">緑は、<wbr>そのまま残る顔</span><br><span class="m">ほかの顔には、<wbr>モザイクがかかる</span></p><p>左右に<wbr>動かすと<wbr>別の場面が出ます。</p><img src="img/g-video-go.png" alt="「決定して確認へ進む」のボタン" width="780" height="322"><p>選んだら<wbr>「決定して<wbr><span class="nw">確認へ進む」を押します。</span></p></section>
+<section class="step"><h3><span class="num">4</span><span>一覧で<wbr>確認する</span></h3><img src="img/g-video-review.png" alt="「モザイクをかける予定」の一覧。靴の画像をタップしている" width="780" height="1528"><p>モザイクが<wbr>いらないものが<wbr>混じっていたら、<wbr>タップします。<wbr>上の例では、<wbr>靴を<wbr>外しています。</p><p><span class="nw">「かけない予定」も</span><wbr>開き、<wbr>隠したい顔が<wbr>あれば<wbr>タップします。</p><img src="img/g-video-options.png" alt="確認する顔の数とモザイクの種類を選ぶところ" width="780" height="456"><p>上のほうで、<wbr>一覧に出す<wbr>顔の数と<wbr>モザイクの<wbr>種類を<wbr>選べます。<wbr>顔の数は<wbr><span class="nw">「すべて」のままに</span><wbr>します。<wbr>一覧の<wbr>上に<wbr>「遠くの<wbr><span class="nw">小さい顔」と</span><wbr>出たら、<wbr>押して<wbr>開き、<wbr>確かめます。</p></section>
+<section class="step"><h3><span class="num">5</span>書き出す</h3><img src="img/g-video-export.png" alt="「かけない予定」の一覧と「1080p で書き出す」のボタン" width="780" height="980"><p><span class="nw">「1080p で</span><wbr><span class="nw">書き出す」を</span><wbr>押すと、<wbr>モザイクの<wbr>かかった<wbr>動画が<wbr>できます。<wbr>待つ間は<wbr>閉じても<wbr>大丈夫です。</p><p class="sub">高画質オプションを<wbr>付けている人は、<wbr>「元の画質で<wbr><span class="nw">書き出す」も選べます。</span><a class="jump" href="#hq">高画質オプションの注意点</a></p></section>
+<section class="step"><h3><span class="num">6</span><span>確かめて<wbr>保存する</span></h3><img src="img/g-video-done.png" alt="できあがった動画と「動画に保存する」のボタン" width="780" height="1880"><p class="check">自動で<wbr>見つけられない<wbr>顔もあります。<br>投稿の前に、<wbr>仕上がりを<wbr>自分の目で<wbr>確かめてください。</p><p>最後まで<wbr>再生し、<wbr>よければ<wbr>「動画に<wbr><span class="nw">保存する」を</span><wbr>押します。<wbr><span class="nw">iPhone は、</span><wbr>次に<wbr>開く画面で<wbr><span class="nw">「ビデオを保存」を選びます。</span></p></section>
 <h2 id="child">子どもの顔だけを隠すとき</h2>
 <section class="step">
-<p>子どもを選ぶボタンはありません。<b>子ども以外の全員をタップ</b>します。</p>
+<p>子どもを<wbr>選ぶボタンは<wbr>ありません。<wbr><b>子ども以外の<wbr>全員を<wbr>タップ</b>します。</p>
 <img src="img/g-vchild-tap.png" alt="お母さんの顔をタップし、子どもは押していない画面" width="780" height="1600">
-<p class="sub">画面には「ダンサー」と出ますが、残したい人ならだれでも選べます。</p>
+<p class="sub">画面には<wbr><span class="nw">「ダンサー」と</span><wbr>出ますが、<wbr>残したい人なら<wbr>だれでも選べます。</p>
 <p><span class="k">お母さんをタップ</span><br><span class="m">子どもは押さない</span></p>
-<p>「決定して確認へ進む」を押します。</p>
+<p>「決定して<wbr><span class="nw">確認へ進む」を押します。</span></p>
 <img src="img/g-vchild-review.png" alt="「モザイクをかける予定」に子どもの顔がある確認画面" width="780" height="1018">
-<p>確認の画面で、子どもの顔が「モザイクをかける予定」にあれば、「1080p で書き出す」を押します。</p>
-<p>「かけない予定」に子どもがいたら、タップして移します。</p>
+<p>確認の<wbr>画面で、<wbr>子どもの顔が<wbr>「モザイクを<wbr><span class="nw">かける予定」に</span><wbr>あれば、<wbr><span class="nw">「1080p で</span><wbr><span class="nw">書き出す」を押します。</span></p>
+<p><span class="nw">「かけない予定」に</span><wbr>子どもが<wbr>いたら、<wbr>タップして移します。</p>
 <img src="img/g-vchild-done.png" alt="子どもの顔にだけモザイクがかかった動画の完成画面" width="780" height="1480">
 </section>
-<section class="step"><h3>子どもだけが写っているとき</h3>
-<p>だれもタップせずに「選ばずに確認へ進む」を押します。</p>
+<section class="step"><h3><span>子どもだけが<wbr>写っているとき</span></h3>
+<p>だれも<wbr>タップせずに<wbr>「選ばずに<wbr><span class="nw">確認へ進む」を押します。</span></p>
 </section>
 <h2 id="hq">高画質オプションの注意点</h2>
-<p>動画を元の画質で書き出す、月額プランに付ける有料のオプションです（月＋500円・税込）。</p>
+<p>動画を<wbr>元の画質で<wbr>書き出す、<wbr>月額プランに<wbr>付ける<wbr>有料の<wbr>オプションです<wbr><span class="nw">（月＋500円・税込）。</span></p>
 <ul class="list">
-<li>差が分かるのは、パソコンやテレビで見るときと、拡大するときです。<b>スマホで見るだけなら、ほとんど分かりません。</b></li>
-<li>1080p・30コマで撮った動画は、付けても同じです。</li>
-<li>明るさの幅が広い HDR の動画は、付けても普通の色に変わります。</li>
-<li>書き出しに時間がかかります。4K・60コマの動画1分で約13分です（通常は約1分）。動画は1本ずつ処理するので、混んでいるときは順番待ちになり、ほかの人の動画も待つことになります。</li>
+<li>差が分かるのは、<wbr>パソコンや<wbr>テレビで<wbr>見るときと、<wbr>拡大するときです。<wbr><b>スマホで<wbr>見るだけなら、<wbr>ほとんど<wbr>分かりません。</b></li>
+<li><span class="nw">1080p・30コマで</span><wbr>撮った動画は、<wbr>付けても同じです。</li>
+<li>明るさの<wbr>幅が<wbr>広い <span class="nw">HDR の</span><wbr>動画は、<wbr>付けても<wbr>普通の色に<wbr>変わります。</li>
+<li>書き出しに<wbr>時間が<wbr>かかります。<wbr><span class="nw">4K・60コマの</span><wbr>動画1分で<wbr>約13分です<wbr>（通常は<wbr>約1分）。<wbr>動画は<wbr>1本ずつ<wbr>処理するので、<wbr>混んでいるときは<wbr>順番待ちになり、<wbr>ほかの人の<wbr>動画も<wbr>待つことになります。</li>
 </ul>
 <h2>困ったとき</h2>
-<div class="qa"><p><b>送信が途中で止まった</b>同じ動画をもう一度選ぶと、続きから送れます。LINE の中で開いているときは、Safari か Chrome で開き直してください。</p><p><b>途中の動画が消えた</b>顔を選ぶ画面や確認の画面のまま3時間たつと、動画は消えます。もう一度送ってください。</p><p><b>保存したあとで直したい</b>完成の画面の「いらないモザイクを外して作り直す」を押します。隠す顔を足すときも、ここから直せます。完成から24時間以内です。</p><p><b>隠したい顔が一覧に出ない</b>アプリが見つけられなかった顔には、モザイクをかけられません。</p></div>
+<div class="qa"><p><b>送信が<wbr>途中で止まった</b>同じ動画を<wbr>もう一度<wbr>選ぶと、<wbr>続きから<wbr>送れます。<wbr><span class="nw">LINE の</span><wbr>中で<wbr>開いているときは、<wbr><span class="nw">Safari か</span> <span class="nw">Chrome で</span><wbr>開き直してください。</p><p><b>途中の動画が消えた</b>顔を<wbr>選ぶ画面や<wbr>確認の<wbr>画面のまま<wbr>3時間たつと、<wbr>動画は<wbr>消えます。<wbr>もう一度送ってください。</p><p><b>保存した<wbr>あとで直したい</b>完成の画面の<wbr>「いらない<wbr>モザイクを<wbr>外して<wbr><span class="nw">作り直す」を</span><wbr>押します。<wbr>隠す顔を<wbr>足すときも、<wbr>ここから<wbr>直せます。<wbr>完成から<wbr>24時間以内です。</p><p><b>隠したい顔が<wbr>一覧に出ない</b>アプリが<wbr>見つけられなかった<wbr>顔には、<wbr>モザイクを<wbr>かけられません。</p></div>
 <div class="btns"><a class="btn pri" href="/home">アプリのホームへ</a></div>
-<p class="foot">画面の人物は架空のイラストです。黄色い指は説明のための印です。<br>らくらくモザイク（アプリの中の名前は「顔モザイク」）　運営：Tetraris</p>
+<p class="foot">画面の<wbr>人物は<wbr>架空の<wbr>イラストです。<wbr>黄色い指は<wbr>説明の<wbr>ための印です。<br>らくらくモザイク<wbr>（アプリの<wbr>中の<wbr>名前は<wbr>「顔モザイク」）　<wbr><span class="nw">運営：Tetraris</span></p>
 </main></body></html>

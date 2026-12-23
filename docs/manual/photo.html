@@ -7,7 +7,8 @@
 html,body{margin:0;padding:0}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 :root{--bg:#FBFCFD;--soft:#EAF1FA;--surface:#F1F4F8;--line:#D5DCE6;--fg:#14284A;--sub:#4A5872;--pri:#0E62BC;--on:#FBFCFD;--keep:#11703A;--warn:#B5431A;color-scheme:light}
-body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);background:var(--bg);font-size:16px;line-height:1.6;word-break:auto-phrase;overflow-wrap:anywhere}
+/* 改行: 文節の切れ目の <wbr> でだけ折る（Safari は auto-phrase が効かない）。最後の行に数文字だけ残らないよう、文末は離さない */
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);background:var(--bg);font-size:16px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;line-break:strict}
 p,h1,h2,h3,ul,figure{margin:0}
 a{color:var(--pri)}
 .nw{white-space:nowrap}
@@ -55,34 +56,34 @@ dd{margin:0}
 <div class="top"><b>取扱説明書</b><a href="/home">アプリのホームへ</a></div>
 <nav aria-label="取扱説明書"><a href="overview.html">はじめに</a><a href="photo.html" aria-current="page">写真</a><a href="video.html">動画</a></nav>
 <main class="page">
-<header><h1>写真にモザイクをかける</h1>
-<p class="lead">1枚ずつ送ります。顔は数秒〜十数秒で見つかります。</p>
+<header><h1>写真に<wbr>モザイクをかける</h1>
+<p class="lead">1枚ずつ<wbr>送ります。<wbr>顔は<wbr>数秒〜十数秒で<wbr>見つかります。</p>
 </header>
-<p style="margin-top:4px"><a class="jump" href="#child">子どもの顔だけを隠す手順を見る</a></p>
-<section class="step"><h3><span class="num">1</span>写真を選ぶ</h3><img src="img/g-photo-select.png" alt="写真を送る画面の「写真を選ぶ」" width="780" height="1006"><p>ホームの「写真を送る」から「写真を選ぶ」を押します。1枚30MBまでです。</p></section>
-<section class="step"><h3><span class="num">2</span>送る</h3><img src="img/g-photo-send.png" alt="写真を大きく表示した画面の「この写真を送る」" width="780" height="980"><p>写真を確かめて「この写真を送る」を押します。</p></section>
-<section class="step"><h3><span class="num">3</span>残す人をタップ</h3><img src="img/g-photo-tap.png" alt="ダンサーの顔をタップして枠が緑になった画面" width="780" height="1360"><p><span class="k">緑は、そのまま残る顔</span><br><span class="m">オレンジは、モザイクがかかる顔</span></p><p>間違えたら、もう一度タップすると戻ります。</p></section>
-<section class="step"><h3><span class="num">4</span>書き出す</h3><img src="img/g-photo-export.png" alt="「この内容で書き出す」のボタン" width="780" height="754"><p>「この内容で書き出す」を押すと、モザイクのかかった写真ができます。</p></section>
-<section class="step"><h3><span class="num">5</span>確かめて保存する</h3><img src="img/g-photo-done.png" alt="できあがった写真と「写真に保存する」のボタン" width="780" height="1262"><p class="check">自動で見つけられない顔もあります。<br>投稿の前に、仕上がりを自分の目で確かめてください。</p><p>よければ「写真に保存する」を押します。iPhone は、次に開く画面で「画像を保存」を選びます。</p></section>
+<p style="margin-top:4px"><a class="jump" href="#child"><span>子どもの顔だけを<wbr>隠す手順を見る</span></a></p>
+<section class="step"><h3><span class="num">1</span>写真を選ぶ</h3><img src="img/g-photo-select.png" alt="写真を送る画面の「写真を選ぶ」" width="780" height="1006"><p>ホームの<wbr><span class="nw">「写真を送る」から</span><wbr><span class="nw">「写真を選ぶ」を</span><wbr>押します。<wbr>1枚30MBまでです。</p></section>
+<section class="step"><h3><span class="num">2</span>送る</h3><img src="img/g-photo-send.png" alt="写真を大きく表示した画面の「この写真を送る」" width="780" height="980"><p>写真を<wbr>確かめて<wbr>「この写真を<wbr><span class="nw">送る」を押します。</span></p></section>
+<section class="step"><h3><span class="num">3</span><span>残す人を<wbr>タップ</span></h3><img src="img/g-photo-tap.png" alt="ダンサーの顔をタップして枠が緑になった画面" width="780" height="1360"><p><span class="k">緑は、<wbr>そのまま残る顔</span><br><span class="m">オレンジは、<wbr>モザイクがかかる顔</span></p><p>間違えたら、<wbr>もう一度<wbr>タップすると戻ります。</p></section>
+<section class="step"><h3><span class="num">4</span>書き出す</h3><img src="img/g-photo-export.png" alt="「この内容で書き出す」のボタン" width="780" height="754"><p>「この内容で<wbr><span class="nw">書き出す」を</span><wbr>押すと、<wbr>モザイクの<wbr>かかった<wbr>写真ができます。</p></section>
+<section class="step"><h3><span class="num">5</span><span>確かめて<wbr>保存する</span></h3><img src="img/g-photo-done.png" alt="できあがった写真と「写真に保存する」のボタン" width="780" height="1262"><p class="check">自動で<wbr>見つけられない<wbr>顔もあります。<br>投稿の前に、<wbr>仕上がりを<wbr>自分の目で<wbr>確かめてください。</p><p>よければ<wbr>「写真に<wbr><span class="nw">保存する」を</span><wbr>押します。<wbr><span class="nw">iPhone は、</span><wbr>次に<wbr>開く画面で<wbr><span class="nw">「画像を保存」を選びます。</span></p></section>
 <h2 id="child">子どもの顔だけを隠すとき</h2>
 <section class="step">
-<p>子どもを選ぶボタンはありません。<b>子ども以外の全員をタップ</b>します。</p>
+<p>子どもを<wbr>選ぶボタンは<wbr>ありません。<wbr><b>子ども以外の<wbr>全員を<wbr>タップ</b>します。</p>
 <img src="img/g-child-tap.png" alt="お父さんとお母さんの顔をタップし、子どもは押していない画面" width="780" height="1360">
-<p><span class="k">お父さんとお母さんをタップ</span><br><span class="m">子どもは押さない</span></p>
-<p>そのまま「この内容で書き出す」を押します。</p>
+<p><span class="k">お父さんと<wbr>お母さんをタップ</span><br><span class="m">子どもは押さない</span></p>
+<p>そのまま<wbr>「この内容で<wbr><span class="nw">書き出す」を押します。</span></p>
 <img src="img/g-child-done.png" alt="子どもの顔にだけモザイクがかかった完成画面" width="780" height="820">
-<p>うしろに知らない人が写っていたら、その人も押しません。子どもと一緒にモザイクがかかります。</p>
+<p>うしろに<wbr>知らない人が<wbr>写っていたら、<wbr>その人も<wbr>押しません。<wbr>子どもと<wbr>一緒に<wbr>モザイクが<wbr>かかります。</p>
 </section>
-<section class="step"><h3>子どもだけが写っているとき</h3>
-<p>だれもタップせずに「この内容で書き出す」を押します。</p>
+<section class="step"><h3><span>子どもだけが<wbr>写っているとき</span></h3>
+<p>だれも<wbr>タップせずに<wbr>「この内容で<wbr><span class="nw">書き出す」を押します。</span></p>
 <img src="img/g-solo-pick.png" alt="だれもタップせずに「この内容で書き出す」を押す画面" width="780" height="755">
 <img src="img/g-solo-done.png" alt="子どもの顔にモザイクがかかった仕上がり" width="780" height="520">
 </section>
 <h2>モザイクは2種類</h2>
 <div class="two"><div><p class="cap">ブロック粗め</p><img src="img/g-type-block.png" alt="マス目のモザイク" width="620" height="560"></div><div><p class="cap">すりガラス</p><img src="img/g-type-glass.png" alt="ぼかしたモザイク" width="620" height="560"></div></div>
-<p style="margin-top:10px">顔を選ぶ画面の上のほうで切り替えます。</p>
+<p style="margin-top:10px">顔を選ぶ<wbr>画面の<wbr>上のほうで<wbr>切り替えます。</p>
 <h2>困ったとき</h2>
-<div class="qa"><p><b>隠したい顔に枠が出ない</b>「自信の低い枠も表示」にチェックを入れます。増えた枠のうち、モザイクがいらないものはタップします。それでも枠が出ない顔には、モザイクをかけられません。</p><p><b>顔が小さくて押しにくい</b>写真の右上の「＋」で大きくします。</p><p><b>保存したあとで直したい</b>完成の画面の「残す顔を選び直す」を押します。完成から24時間以内です。</p></div>
+<div class="qa"><p><b>隠したい顔に<wbr>枠が出ない</b>「自信の低い<wbr><span class="nw">枠も表示」に</span><wbr>チェックを<wbr>入れます。<wbr>増えた<wbr>枠のうち、<wbr>モザイクが<wbr>いらないものは<wbr>タップします。<wbr>それでも<wbr>枠が<wbr>出ない顔には、<wbr>モザイクを<wbr>かけられません。</p><p><b>顔が小さくて<wbr>押しにくい</b>写真の<wbr>右上の<wbr><span class="nw">「＋」で</span><wbr>大きくします。</p><p><b>保存した<wbr>あとで直したい</b>完成の画面の<wbr>「残す顔を<wbr><span class="nw">選び直す」を</span><wbr>押します。<wbr>完成から<wbr>24時間以内です。</p></div>
 <div class="btns"><a class="btn pri" href="/home">アプリのホームへ</a></div>
-<p class="foot">画面の人物は架空のイラストです。黄色い指は説明のための印です。<br>らくらくモザイク（アプリの中の名前は「顔モザイク」）　運営：Tetraris</p>
+<p class="foot">画面の<wbr>人物は<wbr>架空の<wbr>イラストです。<wbr>黄色い指は<wbr>説明の<wbr>ための印です。<br>らくらくモザイク<wbr>（アプリの<wbr>中の<wbr>名前は<wbr>「顔モザイク」）　<wbr><span class="nw">運営：Tetraris</span></p>
 </main></body></html>
