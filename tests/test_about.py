@@ -41,10 +41,10 @@ def test_signup_link_changes_in_one_place(monkeypatch):
 
 def test_images_exist_and_are_light():
     s = c.get("/about").text
-    names = set(re.findall(r"/static/about/([\w.-]+)", s)) - {"ogp.jpg"}  # ogp.jpg は git 管理外（反映手順に書いてある）
-    assert "/static/about/ogp.jpg" in s
+    names = set(re.findall(r"/static/about/([\w.-]+)", s)) - {"photo-ogp.jpg"}  # photo-ogp.jpg は git 管理外（反映手順に書いてある）
+    assert "/static/about/photo-ogp.jpg" in s
     sizes = [len(c.get("/static/about/" + n).content) for n in names if c.get("/static/about/" + n).status_code == 200]
-    assert len(sizes) == len(names) == 12 and max(sizes) <= 300_000 and sum(sizes) <= 3_000_000
+    assert len(sizes) == len(names) == 13 and max(sizes) <= 300_000 and sum(sizes) <= 3_000_000
 
 
 def test_prices_match_code():
