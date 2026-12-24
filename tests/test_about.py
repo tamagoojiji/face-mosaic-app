@@ -65,3 +65,10 @@ def test_free_offer_has_conditions_and_no_false_deadline():
         assert "カードの登録が必要です。1月1日から、選んだプランかチケットの料金が自動で請求されます" in part[:120]
     for ng in ("25日", "27日", "今だけ", "限定", "最後のチャンス", "クリスマス", "サンタ"):
         assert ng not in t, ng
+
+
+def test_instagram_on_iphone_gets_copy_not_dead_link():
+    """iPhone の Instagram では instagram://extbrowser が開かなかった（2026-12-24 に実機で確認）。代わりに URL のコピーを案内する。"""
+    for path in ("/about", "/manual/register"):
+        s = c.get(path).text
+        assert "extbrowser" not in s and "URLをコピー" in s and "Safariを<wbr>開いて、" in s
