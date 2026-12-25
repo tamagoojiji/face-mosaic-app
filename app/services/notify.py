@@ -4,8 +4,10 @@
 送れない人にも同じ内容がホームの一覧に出る（選択待ち・放置の警告・失敗の理由・完成）。
 """
 
+import http.client
 import json
 import logging
+import urllib.error
 import urllib.request
 
 from .. import config, db
@@ -17,6 +19,9 @@ PUSH_URL = "https://api.line.me/v2/bot/message/push"
 
 # 1人あたり月の上限（line_monthly_cap）の対象。これ以外（契約・支払い・登録）は上限に達していても送る
 CAPPED = ("ready", "done", "failed", "idle")
+# retry_key つきで送って失敗したときの返り値
+RETRY = "retry"  # 通信の失敗・LINE 側の一時的な失敗（同じキーで送り直してよい）
+REJECTED = "rejected"  # LINE に断られた（送り直しても同じ）
 
 
 def _link(path):
@@ -56,8 +61,20 @@ def push(kind, job, reason=None):
     return push_user(kind, db.get_user(job.get("user_id")), job, reason)
 
 
-def push_user(kind, user, job=None, reason=None, text=None, link=None):
-    """利用者に直接送る（payment_failed・plan_changed・cancel_requested・cancel_resumed・withdrawn・subscribed・registered はジョブなし。payment_failed 以外は本文を text で渡す）。"""
+def _failure(e):
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            if e.code == 429 and b"monthly limit" in e.read():  # 公式 LINE の月の送信数の上限。待っても送れない
+                return REJECTED
+        except Exception:  # 理由を読み取れなければ、一時的な失敗として扱う
+            pass
+        return RETRY if e.code == 429 or e.code >= 500 else REJECTED
+    return RETRY if isinstance(e, (OSError, http.client.HTTPException)) else REJECTED  # 時間切れ・切断は OSError
+
+
+def push_user(kind, user, job=None, reason=None, text=None, link=None, retry_key=None):
+    """利用者に直接送る（payment_failed・plan_changed・cancel_requested・cancel_resumed・withdrawn・subscribed・registered はジョブなし。payment_failed 以外は本文を text で渡す）。
+    送れたら True・送らない人は False。retry_key（UUID）を渡すと X-Line-Retry-Key を付け、失敗を RETRY / REJECTED で返す。"""
     jid = job["id"] if job else "-"
     uid = user["id"] if user else (job or {}).get("user_id")
     skip = None
@@ -81,15 +98,19 @@ def push_user(kind, user, job=None, reason=None, text=None, link=None):
     body = json.dumps({"to": user["line_user_id"],
                        "messages": [{"type": "text", "text": message(kind, job, reason, text, link)}]}).encode()
     req = urllib.request.Request(PUSH_URL, data=body, method="POST", headers={
-        "Content-Type": "application/json", "Authorization": "Bearer " + ch["access_token"]})
+        "Content-Type": "application/json", "Authorization": "Bearer " + ch["access_token"],
+        **({"X-Line-Retry-Key": retry_key} if retry_key else {})})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             log.info("notify(sent) kind=%s job=%s user=%s status=%s", kind, jid, user["id"], r.status)
         return True
     except Exception as e:  # 通知の失敗で処理は止めない（画面にも同じ内容が出る）
+        if retry_key and getattr(e, "code", None) == 409:  # 前の回に LINE が受け付けていた（応答だけ届かなかった）
+            log.info("notify(sent) kind=%s job=%s user=%s status=409（受付済み）", kind, jid, user["id"])
+            return True
         db.release_line_slot(user["id"], month)
-        log.warning("notify 失敗 kind=%s job=%s: %s", kind, jid, type(e).__name__)
-        return False
+        log.warning("notify 失敗 kind=%s job=%s: %s %s", kind, jid, type(e).__name__, getattr(e, "code", ""))
+        return _failure(e) if retry_key else False
 
 
 # ---------------------------------------------------------------- 受付用公式 LINE の返信（replyToken・無料）
