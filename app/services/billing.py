@@ -462,11 +462,12 @@ def resume(user):
 
 
 def schedule_cancel(user):
-    """決済失敗の猶予（7日）切れ: 次の更新日で終わらせる（deleted で自動退会）。"""
+    """決済失敗の猶予（7日）切れ: 次の更新日で終わらせる（deleted で自動退会）。
+    払っていないので sub_status は past_due のまま（使えない）。支払いが済んだら _on_paid で解約処理中（使える）になる。"""
     if not _api():
         return _skip("schedule_cancel", user)
     stripe.Subscription.modify(user["stripe_subscription_id"], cancel_at_period_end=True)
-    db.update_user(user["id"], sub_status="canceling", cancel_at_period_end=1)
+    db.update_user(user["id"], cancel_at_period_end=1)
     db.audit(None, "billing.past_due_expired", f"user:{user['id']}", None)
     discord.usage(f"お支払い未確認のまま猶予終了→解約処理中: {discord.who(user)}")
     return True
@@ -563,10 +564,10 @@ def _on_sub_updated(sub, _withdraw):
     cape = bool(sub.get("cancel_at_period_end"))
     fields = {"current_period_end": _period_end(sub), "cancel_at_period_end": 1 if cape else 0}
     st = sub.get("status")
-    if cape:
-        fields["sub_status"] = "canceling"
-    elif st in ("past_due", "unpaid"):
+    if st in ("past_due", "unpaid"):  # 終わる予定でも、払うまでは使えない
         fields.update(sub_status="past_due", past_due_since=u["past_due_since"] or time.time())
+    elif cape:
+        fields["sub_status"] = "canceling"
     elif st in ("active", "trialing"):
         fields["sub_status"] = st
         if st == "active" and (db.enrollment(u["id"]) or {}).get("state") == "ready":  # 1/1 に無料期間が終わって始まった
@@ -619,8 +620,8 @@ def _on_paid(inv, _withdraw):
     if not u:
         return
     fields = {"past_due_since": None}
-    if u["sub_status"] == "past_due":
-        fields["sub_status"] = "active"
+    if u["sub_status"] == "past_due":  # 猶予が切れたあとに払った人は、解約処理中（次の更新日の前日まで使える）
+        fields["sub_status"] = "canceling" if u["cancel_at_period_end"] else "active"
     # 下位変更・高画質外しの予約は更新時（subscription_cycle）に適用
     if inv.get("billing_reason") == "subscription_cycle" and (u["pending_plan"] or u["pending_hq"] is not None):
         fields.update(_apply_pending(u))

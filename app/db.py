@@ -486,7 +486,7 @@ def past_due_users(before):
     """決済失敗のまま猶予（7日）を過ぎた利用者。"""
     with connect() as con:
         rows = con.execute("SELECT * FROM users WHERE status='active' AND sub_status='past_due' "
-                           "AND past_due_since<?", (before,)).fetchall()
+                           "AND past_due_since<? AND cancel_at_period_end=0", (before,)).fetchall()
     return [dict(r) for r in rows]
 
 
