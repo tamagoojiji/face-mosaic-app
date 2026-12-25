@@ -289,6 +289,12 @@ def _line_exchange(code, nonce, redirect_uri):
     return v["sub"], v.get("name") or "LINEユーザー", fetch_friend_flag(tok["access_token"])
 
 
+def _card_text(u):
+    """年内無料でカードがまだの人への文（登録の通知と、友だち追加への返事で同じ文）。"""
+    return ("登録ありがとうございます。1月からの使い方を選んでカードを登録すると、"
+            f"{billing._md(db.enrollment(u['id'])['start_at'] - 1)}まで無料で使えます。")
+
+
 def _notify_registered(u, back=False):
     """登録・再登録の LINE（友だち追加していない人は LINE API がエラー → push 側で warning だけ）。"""
     if quota.campaign_active():
@@ -301,9 +307,7 @@ def _notify_registered(u, back=False):
                       "写真・動画の枚数と本数の上限なく使えます（動画は1本3分まで）。"
                       "気になったことは 設定 →「問題を報告する」から教えてください。"}
     if quota.needs_card(u):  # 年内無料の対象: 選択とカード登録が終わるまで使えない
-        e = db.enrollment(u["id"])
-        kw = {"text": f"登録ありがとうございます。1月からの使い方を選んでカードを登録すると、{billing._md(e['start_at'] - 1)}まで"
-                      "無料で使えます。", "link": "/start"}
+        kw = {"text": _card_text(u), "link": "/start"}
     elif u.get("trial_ends_at") and u["trial_ends_at"] <= time.time():  # 1/1 からの登録・無料の期間が終わったあとの再登録
         kw = {"text": ("おかえりなさい。" if back else "登録ありがとうございます。") + "プランかチケットを選ぶと使えます。", "link": "/plans"}
     # ログインの画面遷移を LINE API の応答で待たせない
@@ -1823,7 +1827,7 @@ async def stripe_webhook(request: Request):
 
 def _line_events(events, ch):
     """受付用: follow・message(text) → 番号を割り当てて案内を返信（満員なら受付停止）。unfollow は何もしない。
-    通知用: follow → 友だち・通知 ON（番号が無ければこの番号に）／unfollow → 通知 OFF。message には何もしない。"""
+    通知用: follow → 友だち・通知 ON（番号が無ければこの番号に）にして1通だけ返信／unfollow → 通知 OFF。message には何もしない。"""
     for ev in events:
         typ = ev.get("type")
         if ch["kind"] == "reception":
@@ -1831,6 +1835,10 @@ def _line_events(events, ch):
                 _reception(ev, ch)
         elif typ == "follow":
             _line_friend(ev, 1, ch["no"])
+            try:
+                _friend_reply(ev, ch)
+            except Exception as e:  # 返事に失敗しても記録は残し、同じ Webhook の残りも処理する
+                log.warning("line friend reply 失敗 no=%s: %s", ch["no"], type(e).__name__)
         elif typ == "unfollow":
             _line_friend(ev, 0, ch["no"])
 
@@ -1861,6 +1869,23 @@ def _line_friend(ev, on, no=1):
     elif uid:  # 登録前: 割り当て行に友だち状態を記録（ログインで users に引き継ぐ）
         db.set_assignment_friend(uid, no, on)
     log.info("line webhook no=%s %s user=%s", no, ev.get("type"), u["id"] if u else "-")
+
+
+def _friend_reply(ev, ch):
+    """通知用の公式 LINE を友だち追加した人への返事（replyToken・無料）。別の番号を追加した人・退会した人・停止中の人には返さない。"""
+    uid = (ev.get("source") or {}).get("userId")
+    if not uid:
+        return
+    u = db.user_by("line_user_id", uid)
+    if (u["line_channel_no"] if u else db.assignment(uid)["channel_no"]) != ch["no"] or (u and u["status"] != "active"):
+        return
+    if not u:
+        text, link = "友だち追加ありがとうございます。次に、アプリを開いて登録してください。", "/"
+    elif quota.needs_card(u):
+        text, link = _card_text(u), "/start"
+    else:
+        text, link = "通知を受け取れるようになりました。できあがりのお知らせがここに届きます。", "/home"
+    notify.reply(ch["access_token"], ev.get("replyToken"), text + notify._link(link))
 
 
 async def _line_webhook(request, ch):

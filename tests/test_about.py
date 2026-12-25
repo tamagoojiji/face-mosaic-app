@@ -41,10 +41,10 @@ def test_signup_link_changes_in_one_place(monkeypatch):
 
 def test_images_exist_and_are_light():
     s = c.get("/about").text
-    names = set(re.findall(r"/static/about/([\w.-]+)", s)) - {"ogp.jpg"}  # ogp.jpg は git 管理外（反映手順に書いてある）
-    assert "/static/about/ogp.jpg" in s
+    names = set(re.findall(r"/static/about/([\w.-]+)", s)) - {"photo-ogp.jpg"}  # photo-ogp.jpg は git 管理外（反映手順に書いてある）
+    assert "/static/about/photo-ogp.jpg" in s
     sizes = [len(c.get("/static/about/" + n).content) for n in names if c.get("/static/about/" + n).status_code == 200]
-    assert len(sizes) == len(names) == 12 and max(sizes) <= 300_000 and sum(sizes) <= 3_000_000
+    assert len(sizes) == len(names) == 13 and max(sizes) <= 300_000 and sum(sizes) <= 3_000_000
 
 
 def test_prices_match_code():
@@ -65,3 +65,10 @@ def test_free_offer_has_conditions_and_no_false_deadline():
         assert "カードの登録が必要です。1月1日から、選んだプランかチケットの料金が自動で請求されます" in part[:120]
     for ng in ("25日", "27日", "今だけ", "限定", "最後のチャンス", "クリスマス", "サンタ"):
         assert ng not in t, ng
+
+
+def test_instagram_on_iphone_gets_copy_not_dead_link():
+    """iPhone の Instagram では instagram://extbrowser が開かなかった（2026-12-24 に実機で確認）。代わりに URL のコピーを案内する。"""
+    for path in ("/about", "/manual/register"):
+        s = c.get(path).text
+        assert "extbrowser" not in s and "URLをコピー" in s and "Safariを<wbr>開いて、" in s

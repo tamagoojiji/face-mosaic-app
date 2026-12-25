@@ -20,7 +20,7 @@
 3. 送って入れ替える
    - `git archive <COMMIT> app scripts web worker docs/manual` を本番の場所に展開する
    - git に無い画像 `r-*.png` 11枚を `docs/manual/img/` に送る（下の「説明書の画像」）。`ls docs/manual/img/r-*.png | wc -l` が 11、`g-*.png` が 32
-   - 紹介ページ（/about）を含むコミットを出すときは、`web/static/about/ogp.jpg` も送る（下の「紹介ページ（/about）」）
+   - 紹介ページ（/about）を含むコミットを出すときは、`web/static/about/photo-ogp.jpg` も送る（下の「紹介ページ（/about）」）
    - `docker compose build face-mosaic-app` → `docker compose up -d --no-deps face-mosaic-app` → `/health` と `docker ps`
 4. 設定（**保存されているかどうかに関係なく、必ず入れる**。DB に 2026-12-25 が保存されていると、コードの既定値は効かないため）
    - `設定 set signup_free_until 2026-12-31`
@@ -30,7 +30,7 @@
 5. 確かめる
    - 手順2の人数の `ready` が減っていない。`SELECT COUNT(*) FROM enrollments WHERE start_at != 1798729200` が 0（全員 2027-01-01 0:00 日本時間のまま）
    - `/legal/terms`・`/legal/tokushoho` に「12月23日から31日まで」が出て「25日まで」が無い。`/manual/register` が 200 で画像が全部出る
-   - 紹介ページを含むとき: `/about` が 200 で画像が出る・`/static/about/ogp.jpg` が 200
+   - 紹介ページを含むとき: `/about` が 200 で画像が出る・`/static/about/photo-ogp.jpg` が 200
    - カードを登録済みの1人の `/start` の表示が、反映の前と同じ
    - `docker logs face-mosaic-app` に「年内無料の定期処理 … 失敗」が無い
    - 登録の枠: `設定 get signup_remaining` と、通知用 LINE の空き（`LINE list`）。どちらかが 0 だと登録できない。増やすのはオーナーが決める
@@ -40,8 +40,8 @@
 
 ## 紹介ページ（/about）
 
-- ページは `web/about.html`、画像は `web/static/about/`。webp 12枚は git に入っているので `git archive` で届く。**`web/static/about/ogp.jpg`（リンクを送ったときの表示用）だけは git に無いので、`docker compose build` の前に別に送る**
-  `scp web/static/about/ogp.jpg root@5.104.86.10:/opt/docker/face-mosaic-app/web/static/about/`
+- ページは `web/about.html`、画像は `web/static/about/`。ページで使う webp は13枚（`photo-*.webp`）で、git に入っているので `git archive` で届く。**`web/static/about/photo-ogp.jpg`（リンクを送ったときの表示用）だけは git に無いので、`docker compose build` の前に別に送る**
+  `scp web/static/about/photo-ogp.jpg root@5.104.86.10:/opt/docker/face-mosaic-app/web/static/about/`
 - 「登録する」の行き先と文字は `app/main.py` の `ABOUT_SIGNUP` の1か所で変える
 - 公開の前にそろえるもの: `/manual/register`（登録の手順）が出ること・`signup_free_until` が 2026-12-31 で、規約と説明書の対象の日付も 12/31 までになっていること（ページに「12月31日までに登録すると」と書いてあるため）
 - **1/1 に直す所**（`web/about.html`）: 最初の画面と最後の「12月31日までに登録すると、12月31日まで無料です。」の枠2つ・「12月31日までは無料」の段落をまるごと外す／「1月1日からの料金」を「料金」にし、すぐ下に自動更新・返金なし・規約へのリンクを残す／`/manual/register` へのボタンは手順が新しくなるまで外す。`tests/test_about.py` の無料の条件の試験も一緒に直す

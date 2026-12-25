@@ -278,3 +278,109 @@ def test_signup_closed_leaves_no_assignment():
     r = login("Ulcclosed")
     assert r.headers["location"] == "/?e=closed"
     assert db.user_by("line_user_id", "Ulcclosed") is None and db.assignment("Ulcclosed") is None
+
+
+# ---------------------------------------------------------------- 通知用を友だち追加した人への返事
+
+NEW = "友だち追加ありがとうございます。次に、アプリを開いて登録してください。\nhttps://example.test/?openExternalBrowser=1"
+CARD = ("登録ありがとうございます。1月からの使い方を選んでカードを登録すると、12月31日まで無料で使えます。"
+        "\nhttps://example.test/start?openExternalBrowser=1")
+HOME = ("通知を受け取れるようになりました。できあがりのお知らせがここに届きます。"
+        "\nhttps://example.test/home?openExternalBrowser=1")
+
+
+def friend(uid, rt="rtf", no=2, typ="follow"):
+    r = post(TestClient(main.app), f"/line/webhook/{no}", [dict(follow(uid, rt), type=typ)], SEC[no])
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+def member(uid, card=False, **cols):
+    start = main.quota.day_start_ts(f"{time.localtime().tm_year + 1}-01-01") if card else None
+    return db.create_user(enroll_start=start, line_user_id=uid, display_name="友だち", notify=0, line_friend=0,
+                          line_channel_no=2, **cols)
+
+
+def replied(env, text, rt="rtf", no=2):
+    """返信 API で1通だけ・その番号のトークンで・push は使わない。"""
+    assert [(s["url"], s["auth"], s["body"]) for s in env] == [
+        (notify.REPLY_URL, "Bearer " + TOK[no], {"replyToken": rt, "messages": [{"type": "text", "text": text}]})]
+
+
+def test_friend_reply_before_signup(env):
+    friend("Ulcfr1")
+    replied(env, NEW)
+    assert db.assignment("Ulcfr1")["friend"] == 1
+
+
+def test_friend_reply_needs_card(env):
+    u = member("Ulcfr2", card=True)
+    friend("Ulcfr2")
+    replied(env, CARD)
+    got = db.get_user(u["id"])
+    assert got["line_friend"] == 1 and got["notify"] == 1
+
+
+def test_friend_reply_member_and_unblock(env):
+    u = member("Ulcfr3")
+    friend("Ulcfr3")
+    replied(env, HOME)
+    env.clear()
+    friend("Ulcfr3", typ="unfollow")
+    assert env == [] and db.get_user(u["id"])["notify"] == 0
+    friend("Ulcfr3", rt="rtf2")  # ブロックの解除
+    replied(env, HOME, rt="rtf2")
+    got = db.get_user(u["id"])
+    assert got["line_friend"] == 1 and got["notify"] == 1
+
+
+def test_friend_reply_number_assigned_by_follow(env):
+    u = db.create_user(line_user_id="Ulcfr4", display_name="番号なし", notify=0, line_friend=0)
+    friend("Ulcfr4")
+    replied(env, HOME)
+    assert db.get_user(u["id"])["line_channel_no"] == 2
+
+
+def test_friend_no_reply_other_channel(env):
+    u = member("Ulcfr5")
+    friend("Ulcfr5", no=1)
+    assert env == [] and db.get_user(u["id"])["line_friend"] == 0
+    # 登録前の人も、割り当てと別の番号なら返さない（記録は今までどおり）
+    db.set_assignment_friend("Ulcfr6", 2, 0)
+    friend("Ulcfr6", no=1)
+    assert env == [] and db.assignment("Ulcfr6")["friend"] == 1 and db.assignment("Ulcfr6")["channel_no"] == 2
+
+
+@pytest.mark.parametrize("status", ["withdrawn", "stopped"])
+def test_friend_no_reply_inactive(env, status):
+    u = member("Ulcfr7", card=True)
+    db.update_user(u["id"], status=status)
+    friend("Ulcfr7")
+    assert env == [] and db.get_user(u["id"])["line_friend"] == 1
+
+
+@pytest.mark.parametrize("where", ["line", "text"])
+def test_friend_reply_failure_keeps_record(env, monkeypatch, caplog, where):
+    """返事に失敗しても、記録・200・同じ Webhook の残りの処理はそのまま。ログに ID・トークンを出さない。"""
+    a, b = member("Ulcfr8", card=True), member("Ulcfr9")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("Ulcfr8 rt-secret " + TOK[2])
+
+    monkeypatch.setattr(*((urllib.request, "urlopen", boom) if where == "line" else (main, "_card_text", boom)))
+    caplog.set_level("INFO")
+    r = post(TestClient(main.app), "/line/webhook/2", [follow("Ulcfr8", "rt-secret"), follow("Ulcfr9", "rt-secret")], SEC[2])
+    assert r.status_code == 200
+    for u in (a, b):
+        got = db.get_user(u["id"])
+        assert got["line_friend"] == 1 and got["notify"] == 1
+    assert "失敗" in caplog.text
+    for x in ("Ulcfr8", "Ulcfr9", "rt-secret", TOK[2]):
+        assert x not in caplog.text
+
+
+def test_friend_reply_without_token(env):
+    u = member("Ulcfr10")
+    ev = follow("Ulcfr10")
+    del ev["replyToken"]
+    assert post(TestClient(main.app), "/line/webhook/2", [ev], SEC[2]).status_code == 200
+    assert env == [] and db.get_user(u["id"])["notify"] == 1

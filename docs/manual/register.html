@@ -56,8 +56,18 @@ dd{margin:0}
 .who{background:var(--soft);border-radius:10px;padding:16px;margin-top:20px;display:grid;gap:10px}
 .who .d{font-size:20px;font-weight:700;line-height:1.45}
 .order{margin:0;padding-left:1.4em;display:grid;gap:8px}
+/* Instagram・LINE の中で開いた人への案内（JavaScript で足す） */
+.help{display:grid;gap:12px;margin-top:12px}
+.help p{margin:0}
+button.btn{width:100%;font:inherit;font-weight:700;cursor:pointer}
+button+.help{margin-top:0}
+p#out{scroll-margin-top:12px}
+.help .small{font-size:14px;color:var(--sub)}
+.help .msg{font-weight:700;text-align:center}
+.help .msg:empty{display:none}
+.help .url{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);-webkit-user-select:all;user-select:all}
 </style></head><body>
-<div class="top"><b>登録の手順</b><a href="/">アプリを開く</a></div>
+<div class="top"><b>登録の手順</b><a class="go" href="/">アプリを開く</a></div>
 <main class="page">
 <header><h1>らくらくモザイクの<wbr><span class="nw">登録の手順</span></h1></header>
 
@@ -68,11 +78,11 @@ dd{margin:0}
 <p class="sub"><span class="nw">1月1日</span>からの<wbr>登録は<wbr>対象外です。<wbr>プランか<wbr>チケットを<wbr>選んで<wbr>支払うと使えます。</p>
 </div>
 <p style="margin-top:16px"><b>用意するもの</b><wbr>　<span class="nw">LINE と、</span><wbr>支払いに使うカード</p>
-<p><b><span class="nw">登録する URL</span></b><br><a href="https://mosaic.tamago-ai-world.com/?openExternalBrowser=1"><span class="nw">https://mosaic.</span><wbr>tamago-ai-world.com</a></p>
+<p><b><span class="nw">登録する URL</span></b><br><a class="go u" href="https://mosaic.tamago-ai-world.com/?openExternalBrowser=1"><span class="nw">https://mosaic.</span><wbr>tamago-ai-world.com</a></p>
 
 <section class="step"><h3><span class="num">1</span><span><span class="nw">LINE で</span><wbr>ログインする</span></h3>
-<p>スマホの <span class="nw">Safari か</span> <span class="nw">Chrome で</span><wbr>開きます。<wbr><span class="nw">LINE や</span> <span class="nw">Instagram の</span><wbr>中で<wbr>開いた人は、<wbr>メニューから<wbr>ブラウザで<wbr>開き直してください。</p>
-<a class="btn pri" href="/">アプリを開く</a>
+<p class="open">スマホの <span class="nw">Safari か</span> <span class="nw">Chrome で</span><wbr>開きます。<wbr><span class="nw">LINE や</span> <span class="nw">Instagram の</span><wbr>中で<wbr>開いた人は、<wbr>メニューから<wbr>ブラウザで<wbr>開き直してください。</p>
+<a class="btn pri go" href="/">アプリを開く</a>
 <img src="img/g-login.png" alt="「LINEでログインする」を押す画面" width="780" height="740">
 <p>「LINEで<wbr><span class="nw">ログインする」を押します。</span></p>
 <p><b>はじめての<wbr>人には、<wbr>次の画面が<wbr>出ます。</b><wbr>出ない人は、<wbr>手順2へ進みます。</p>
@@ -145,4 +155,58 @@ dd{margin:0}
 <div class="btns"><a class="btn" href="https://www.instagram.com/tamago_parktips/"><span><span class="nw">Instagram の</span> <span class="nw">DM で相談する</span></span></a></div>
 <p style="margin-top:16px">くわしい条件: <wbr><a href="/legal/terms">利用規約</a>・<wbr><a href="/legal/tokushoho">特定商取引法に<wbr>基づく表記</a></p>
 <p class="foot">黄色い<wbr>指と<wbr>枠は、<wbr>説明の<wbr>ための印です。<br>らくらくモザイク<wbr>（アプリの<wbr>中の<wbr>名前は<wbr>「顔モザイク」）　<wbr><span class="nw">運営：Tetraris</span></p>
-</main></body></html>
+</main>
+<script>
+(function(){ // Instagram・LINE の中で開いた人にだけ、外のブラウザで開くボタンと案内を出す
+  var ua=navigator.userAgent,ig=/Instagram/.test(ua),line=/\bLine\//.test(ua),ios=/iPhone|iPad|iPod/.test(ua);
+  if(!(ig||line)||!(ios||/Android/.test(ua)))return;
+  var b=ios?'Safari':'Chrome',go=document.querySelectorAll('a.go'),url=go[0].href,to;
+  if(line)to=url+(url.indexOf('?')<0?'?':'&')+'openExternalBrowser=1';
+  else if(!ios)to='intent://'+url.replace(/^https?:\/\//,'')+'#Intent;scheme=https;action=android.intent.action.VIEW;package=com.android.chrome;S.browser_fallback_url='+encodeURIComponent(location.href.split('#')[0]+'#out')+';end';
+  if(to)[].forEach.call(go,function(a){a.href=to;if(!a.classList.contains('u'))a.textContent=b+'で開く'});
+  function copy(){
+    if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(url).catch(old);
+    return new Promise(function(ok){ok(old())});
+  }
+  function old(){
+    var t=document.createElement('textarea'),ok=false;t.value=url;t.readOnly=true;t.style.cssText='position:fixed;top:0;opacity:0';
+    document.body.appendChild(t);t.select();t.setSelectionRange(0,url.length);
+    try{ok=document.execCommand('copy')}finally{t.remove()}
+    if(!ok)throw 0;
+  }
+  function add(el,html){ // el のすぐ下に、押した結果を出す場所と案内を足す
+    var h=document.createElement('div');h.className='help';
+    h.innerHTML=(to?html:'')+'<p class="msg" role="status"></p><p class="url" hidden></p>'+(to?'':html);
+    el.insertAdjacentElement('afterend',h);return h;
+  }
+  function wire(el,h,done){
+    var m=h.querySelector('.msg'),x=h.querySelector('.url');
+    el.onclick=function(e){
+      e.preventDefault();m.textContent='';
+      copy().then(function(){m.innerHTML=done;x.hidden=true},function(){
+        m.innerHTML='コピーできませんでした。<wbr>下の<wbr>URLを<wbr>長押しして<wbr>コピーしてください。';
+        x.innerHTML=url.replace('mosaic.','mosaic.<wbr>');x.hidden=false;
+      });
+    };
+  }
+  var DONE='コピーしました。<wbr>Safariを<wbr>開いて、<wbr>貼り付けてください。';
+  if(!to)[].forEach.call(go,function(a){ // ボタンのほかのリンク: URL はその場でコピー、右上は案内へ移る
+    if(a.classList.contains('u')){a.href=url;wire(a,add(a.parentNode,''),DONE)}
+    else if(!a.classList.contains('btn')){a.href='#out';a.textContent='Safariで開く方法'}
+  });
+  [].forEach.call(document.querySelectorAll('.open'),function(p,i){
+    p.innerHTML='いまは<wbr>'+(line?'LINE':'Instagram')+'の<wbr>中で<wbr>開いています。<wbr>登録は<wbr>'+b+'で<wbr>進めてください。';
+    if(!to){ // iPhone の Instagram: 外のブラウザを開けない（2026-12-24 に実機で確認）ので、URL のコピーを案内する
+      var c=document.createElement('button');c.type='button';c.className='btn pri';c.textContent='URLをコピー';
+      document.querySelector('.btn.go').replaceWith(c);
+      if(!i)p.id='out';
+      wire(c,add(c,'<ol class="order"><li>上の<wbr>ボタンで、<wbr>URLを<wbr>コピーする</li><li>Safariを<wbr>開く</li><li>画面の<wbr>検索欄に<wbr>貼り付けて、<wbr>開く</li></ol><p class="small">右上の<wbr><span class="nw">「…」から、</span><wbr>外の<wbr>ブラウザで<wbr>開くことも<wbr>できます。</p>'),DONE);
+      return;
+    }
+    var h=add(document.querySelector('.btn.go'),'<p>ボタンで<wbr>開かないときは、<wbr>'+(line?'画面の<wbr>メニュー<wbr><span class="nw">（「︙」や</span><wbr>共有マーク）から、':'右上の<wbr><span class="nw">「…」を</span><wbr>押して、')+'<wbr>外の<wbr>ブラウザで<wbr>開く<wbr>項目を<wbr>選んでください。<wbr>それでも<wbr>開かないときは、<wbr>URLを<wbr>コピーして<wbr>'+b+'に<wbr>貼り付けてください。</p><button class="btn" type="button">URLをコピー</button>');
+    if(!i)h.id='out';
+    wire(h.querySelector('button'),h,'コピーしました');
+  });
+})();
+</script>
+</body></html>
