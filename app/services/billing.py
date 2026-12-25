@@ -561,6 +561,8 @@ def _on_sub_updated(sub, _withdraw):
     u = _find_user(sub.get("id"))
     if not u:
         return
+    if sub.get("status") in ("past_due", "unpaid") and _api():  # 通知は届く順番が決まっていない。払い終えたあとに届くことがある
+        sub = _d(stripe.Subscription.retrieve(sub["id"]))
     cape = bool(sub.get("cancel_at_period_end"))
     fields = {"current_period_end": _period_end(sub), "cancel_at_period_end": 1 if cape else 0}
     st = sub.get("status")
@@ -608,6 +610,10 @@ def _on_sub_deleted(sub, withdraw):
 def _on_payment_failed(inv, _withdraw):
     u = _find_user(_invoice_sub(inv))
     if not u:
+        return
+    # 通知の中身は失敗した時点のもので、届く順番も決まっていない。いまの請求書が支払い済み・取り消し済みなら未払いにしない
+    if inv.get("id") and _api() and _d(stripe.Invoice.retrieve(inv["id"])).get("status") in ("paid", "void"):
+        log.info("billing 支払い失敗の古い通知（いまは支払い済み） user=%s", u["id"])
         return
     db.update_user(u["id"], sub_status="past_due", past_due_since=u["past_due_since"] or time.time())
     db.audit(None, "billing.payment_failed", f"user:{u['id']}", None)
