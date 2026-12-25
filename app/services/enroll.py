@@ -321,22 +321,41 @@ def cancel(user):
             raise Closed("取りやめるものがありません")
         if not billing._api():
             raise StripeFailed()
-        # 先に「取りやめ」と書く。途中で落ちても、sweep_orphan_subs が契約を消して続きを終わらせる
-        db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
-        if user.get("stripe_subscription_id"):
-            try:
-                _stop_sub(user["stripe_subscription_id"])
-            except stripe.StripeError as err:
-                db.update_enrollment(user["id"], state="ready", canceled_at=None)
-                log.warning("enroll 取りやめ失敗 user=%s: %s", user["id"], type(err).__name__)
-                raise StripeFailed() from err
-        _mark_canceled(user)
+        _cancel_ready(user)
     _forget_cards(user)
     db.audit(user["id"], "enroll.cancel", f"user:{user['id']}", json.dumps({"choice": e["choice"]}))
     discord.usage(f"1/1 からの自動移行を取りやめ: {discord.who(user)}（{label(e['choice'])}）")
     notify.push_user("enroll", db.get_user(user["id"]), text=(
         f"1月1日からの{label(e['choice'])}を取りやめました。1月1日に請求はありません。"
         f"{billing._md(e['start_at'] - 1)}までは、このまま無料で使えます。"))
+
+
+def _cancel_ready(user):
+    """登録済み（ready）を取りやめにする。billing.LOCK の中で呼ぶ。契約を消せなければ元に戻して StripeFailed。"""
+    # 先に「取りやめ」と書く。途中で落ちても、sweep_orphan_subs が契約を消して続きを終わらせる
+    db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
+    if user.get("stripe_subscription_id"):
+        try:
+            _stop_sub(user["stripe_subscription_id"])
+        except stripe.StripeError as err:
+            db.update_enrollment(user["id"], state="ready", canceled_at=None)
+            log.warning("enroll 取りやめ失敗 user=%s: %s", user["id"], type(err).__name__)
+            raise StripeFailed() from err
+    _mark_canceled(user)
+
+
+def cancel_for_stop(user):
+    """運営がアカウントを停止するとき（billing.LOCK の中で呼ぶ）: 登録済みでまだ始まっていなければ取りやめにして、1/1 に請求しない。
+    取りやめたら True。契約を消せなければ StripeFailed（停止も進めない）。停止を解くと、年内なら /start から選び直せる。"""
+    e = db.enrollment(user["id"])
+    if not e or e["state"] != "ready" or time.time() >= e["start_at"]:
+        return False
+    if not billing._api():
+        raise StripeFailed()
+    _cancel_ready(user)
+    _forget_cards(user)
+    db.audit(None, "enroll.cancel_by_stop", f"user:{user['id']}", json.dumps({"choice": e["choice"]}))
+    return True
 
 
 def _mark_canceled(user):

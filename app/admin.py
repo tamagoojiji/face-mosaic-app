@@ -4,6 +4,7 @@ admin 以外には 404（存在を知らせない）。運営の操作は全部 
 LINE の userId・Stripe の ID は画面に出さない（有無だけ）。
 """
 
+import asyncio
 import datetime
 import json
 import os
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from . import config, db
 from . import main as core
-from .services import discord, enroll, monitor, quota, retention, review
+from .services import billing, discord, enroll, monitor, quota, retention, review
 
 router = APIRouter(prefix="/admin")
 NOT_FOUND = "Not Found"  # 存在しないページと同じ応答
@@ -297,6 +298,15 @@ def api_user(request: Request, uid: int):
     return _ok(_user_detail(_target_user(uid)))
 
 
+def _save_user(uid, cols):
+    """利用者の変更を書く。停止するときは、1/1 の自動の請求を先に取りやめる（取りやめたら True）。
+    停止の直前にカード登録が反映されても請求が残らないように、LOCK の中で最新の状態を見る。"""
+    with billing.LOCK:
+        canceled = cols.get("status") == "stopped" and enroll.cancel_for_stop(db.get_user(uid))
+        db.update_user(uid, **cols)
+    return canceled
+
+
 @router.post("/api/users/{uid}")
 async def api_user_update(request: Request, uid: int):
     admin = require_admin(request, api=True)
@@ -326,10 +336,15 @@ async def api_user_update(request: Request, uid: int):
         new["tester_until"] = None
     diff = {k: [u[k], v] for k, v in new.items() if u[k] != v}
     if diff:
-        db.update_user(u["id"], **{k: v[1] for k, v in diff.items()})
+        try:
+            canceled = await asyncio.to_thread(_save_user, u["id"], {k: v[1] for k, v in diff.items()})
+        except enroll.StripeFailed:
+            discord.alert(f"停止できませんでした。Stripe の契約を消せず、停止すると 1/1 に請求が残るためです。もう一度停止してください: {discord.who(u)}")
+            raise HTTPException(502, "決済サービスにつながらず、1月1日の請求を取りやめられなかったため、停止していません（何も変えていません）。少し待ってもう一度保存してください")
         db.audit(admin["id"], "admin.user_update", f"user:{u['id']}", json.dumps(diff, ensure_ascii=False))
         changes = "・".join(f"{k} {a}→{c}" for k, (a, c) in diff.items())
-        discord.usage(f"運営が利用者を変更: {discord.who(db.get_user(u['id']))}（{changes}）")
+        discord.usage(f"運営が利用者を変更: {discord.who(db.get_user(u['id']))}（{changes}）"
+                      + ("・1/1 からの自動の請求は取りやめました" if canceled else ""))
     return _ok(dict(_user_detail(db.get_user(u["id"])), changed=list(diff)))
 
 
