@@ -210,6 +210,10 @@ ADD_COLUMNS = {
 # 起動時に足す列（enrollments・第2段階）
 ADD_ENROLL_COLUMNS = {
     "noticed_at": "REAL",          # 1/1 の請求の事前の知らせ（12/28）を送った
+    "notice_key": "TEXT",          # その再送キー（X-Line-Retry-Key。送り直しても2通届かないように、同じものを使う）
+    "notice_first_at": "REAL",     # 最初に送ろうとした時刻（送り直しの期限の起点）
+    "notice_last_at": "REAL",      # 最後に送ろうとした時刻
+    "notice_error": "TEXT",        # 送れないまま終わった理由 gave_up（送り直しの期限切れ）| rejected（LINE に断られた）
     "charge_ref": "TEXT",          # 1/1 のチケット自動購入の PaymentIntent
     "charge_error": "TEXT",        # 決済できなかった理由（Stripe のコード）
 }
@@ -482,7 +486,7 @@ def past_due_users(before):
     """決済失敗のまま猶予（7日）を過ぎた利用者。"""
     with connect() as con:
         rows = con.execute("SELECT * FROM users WHERE status='active' AND sub_status='past_due' "
-                           "AND past_due_since<?", (before,)).fetchall()
+                           "AND past_due_since<? AND cancel_at_period_end=0", (before,)).fetchall()
     return [dict(r) for r in rows]
 
 

@@ -12,6 +12,7 @@ import datetime
 import json
 import logging
 import time
+import uuid
 
 import stripe
 
@@ -320,22 +321,41 @@ def cancel(user):
             raise Closed("取りやめるものがありません")
         if not billing._api():
             raise StripeFailed()
-        # 先に「取りやめ」と書く。途中で落ちても、sweep_orphan_subs が契約を消して続きを終わらせる
-        db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
-        if user.get("stripe_subscription_id"):
-            try:
-                _stop_sub(user["stripe_subscription_id"])
-            except stripe.StripeError as err:
-                db.update_enrollment(user["id"], state="ready", canceled_at=None)
-                log.warning("enroll 取りやめ失敗 user=%s: %s", user["id"], type(err).__name__)
-                raise StripeFailed() from err
-        _mark_canceled(user)
+        _cancel_ready(user)
     _forget_cards(user)
     db.audit(user["id"], "enroll.cancel", f"user:{user['id']}", json.dumps({"choice": e["choice"]}))
     discord.usage(f"1/1 からの自動移行を取りやめ: {discord.who(user)}（{label(e['choice'])}）")
     notify.push_user("enroll", db.get_user(user["id"]), text=(
         f"1月1日からの{label(e['choice'])}を取りやめました。1月1日に請求はありません。"
         f"{billing._md(e['start_at'] - 1)}までは、このまま無料で使えます。"))
+
+
+def _cancel_ready(user):
+    """登録済み（ready）を取りやめにする。billing.LOCK の中で呼ぶ。契約を消せなければ元に戻して StripeFailed。"""
+    # 先に「取りやめ」と書く。途中で落ちても、sweep_orphan_subs が契約を消して続きを終わらせる
+    db.update_enrollment(user["id"], state="canceled", canceled_at=time.time())
+    if user.get("stripe_subscription_id"):
+        try:
+            _stop_sub(user["stripe_subscription_id"])
+        except stripe.StripeError as err:
+            db.update_enrollment(user["id"], state="ready", canceled_at=None)
+            log.warning("enroll 取りやめ失敗 user=%s: %s", user["id"], type(err).__name__)
+            raise StripeFailed() from err
+    _mark_canceled(user)
+
+
+def cancel_for_stop(user):
+    """運営がアカウントを停止するとき（billing.LOCK の中で呼ぶ）: 登録済みでまだ始まっていなければ取りやめにして、1/1 に請求しない。
+    取りやめたら True。契約を消せなければ StripeFailed（停止も進めない）。停止を解くと、年内なら /start から選び直せる。"""
+    e = db.enrollment(user["id"])
+    if not e or e["state"] != "ready" or time.time() >= e["start_at"]:
+        return False
+    if not billing._api():
+        raise StripeFailed()
+    _cancel_ready(user)
+    _forget_cards(user)
+    db.audit(None, "enroll.cancel_by_stop", f"user:{user['id']}", json.dumps({"choice": e["choice"]}))
+    return True
 
 
 def _mark_canceled(user):
@@ -470,29 +490,62 @@ def _charge_failed(user, code, ref=None):
 
 NOTICE_DAYS = 4  # start_at の何日前から知らせるか（1/1 → 12/28）
 NOTICE_HOUR = 10  # LINE は日本時間のこの時刻から送る
+NOTICE_RETRY_SEC = 12 * 3600  # 送り直すのは最初に送ろうとしてからこの時間まで（再送キーが有効な24時間より短くする）
 
 
 def notice_from(start_at):
     return start_at - NOTICE_DAYS * 86400
 
 
+def _notice_wait(e):
+    """次に送り直すまでの秒数: 1・1・2・4・8…分と延ばし、最長30分。"""
+    return min(max(60, e["notice_last_at"] - e["notice_first_at"]), 1800)
+
+
 def send_notices(now=None):
-    """1/1 の請求の内容と取りやめ方を LINE で1回だけ知らせる（通知の月上限の対象外。アプリのホームにも同じ内容を出す）。"""
-    now = time.time() if now is None else now
-    n = 0
-    for e in db.enrollments_in("ready"):
-        if e["noticed_at"] or not notice_from(e["start_at"]) + NOTICE_HOUR * 3600 <= now < e["start_at"]:
+    """1/1 の請求の内容と取りやめ方を LINE で1回だけ知らせる（通知の月上限の対象外。アプリのホームにも同じ内容を出す）。
+
+    送る前に再送キーを書き、結果が分かってから noticed_at を書く。途中で落ちても、次の回に同じキーで送り直すので、
+    抜けも2通目も起きない（LINE は同じキーの2回目を届けない）。送り直すのは一時的な失敗だけで、期限が来たら運営に1回だけ知らせる。"""
+    n, lost = 0, []
+    for e in db.enrollments_in("ready", "charging", "started", "charge_failed"):
+        t = time.time() if now is None else now  # 1人ずつ時間切れを待つことがあるので、毎回見る
+        if e["noticed_at"] or e["notice_error"]:
+            continue
+        uid = e["user_id"]
+        if e["notice_first_at"] and t >= min(e["notice_first_at"] + NOTICE_RETRY_SEC, e["start_at"]):
+            if db.claim_enrollment(uid, "notice_error='gave_up' WHERE noticed_at IS NULL AND notice_error IS NULL"):
+                lost.append(f"#{uid}（時間切れ）")
+            continue
+        if e["state"] != "ready" or not notice_from(e["start_at"]) + NOTICE_HOUR * 3600 <= t < e["start_at"]:
             continue
         if (e["registered_at"] or 0) >= notice_from(e["start_at"]):  # この期間に登録した人は、登録のときに同じ内容を読んでいる
             continue
-        if not db.claim_enrollment(e["user_id"], "noticed_at=? WHERE noticed_at IS NULL AND state='ready'", now):
+        if e["notice_last_at"] and t < e["notice_last_at"] + _notice_wait(e):
             continue
-        u, last = db.get_user(e["user_id"]), billing._md(e["start_at"] - 1)
-        notify.push_user("enroll", u, text=(
+        key = e["notice_key"] or str(uuid.uuid4())
+        # 同じキーで中身を変えて送ってはいけない（LINE の決まり）。送り直しの間に選び直した人は、文が変わるので別のキーになる
+        send_key = str(uuid.uuid5(uuid.UUID(key), e["choice"]))
+        if not db.claim_enrollment(uid, "notice_key=?, notice_first_at=COALESCE(notice_first_at, ?), notice_last_at=? "
+                                   "WHERE noticed_at IS NULL AND notice_last_at IS ? AND state='ready'",
+                                   key, t, t, e["notice_last_at"]):
+            continue
+        u, last = db.get_user(uid), billing._md(e["start_at"] - 1)
+        res = notify.push_user("enroll", u, retry_key=send_key, text=(
             f"お知らせ: {_start_text(e['choice'], e['start_at'])}登録したカードに請求します。\n"
             f"やめるときは{last}までに、アプリの設定「1月1日からの使い方」から取りやめてください。1円も請求しません。"
             f"取りやめても{last}までは無料で使えます。"))
+        if res == notify.RETRY:
+            continue
+        if res == notify.REJECTED:
+            db.claim_enrollment(uid, "notice_error='rejected' WHERE noticed_at IS NULL")
+            lost.append(f"#{uid}（LINE に断られました。公式 LINE の月の送信数の上限のこともあります）")
+            continue
+        db.claim_enrollment(uid, "noticed_at=? WHERE noticed_at IS NULL", t)
         n += 1
+    if lost:
+        discord.alert("1/1 の請求の事前のお知らせを LINE で送れませんでした。もう送り直さないので、別の方法で知らせてください"
+                      f"（アプリのホームには出ています）: {'・'.join(lost)}")
     return n
 
 

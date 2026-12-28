@@ -75,6 +75,8 @@ def calls(monkeypatch):
                             sub_obj([PRICES["video_b"], PRICES["hq"]]), "k"))
     monkeypatch.setattr(stripe.Subscription, "modify", lambda sid, **kw: log.append(("modify", sid, kw)))
     monkeypatch.setattr(stripe.Subscription, "cancel", lambda sid, **kw: log.append(("cancel", sid, kw)))
+    monkeypatch.setattr(stripe.Invoice, "retrieve", lambda iid, **kw: stripe.StripeObject.construct_from(
+        {"id": iid, "object": "invoice", "status": "open"}, "k"))
     return log
 
 

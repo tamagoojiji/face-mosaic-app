@@ -183,7 +183,7 @@ worker は止めなくてよい（worker の動きは変わらない）。手動
    - 管理画面の利用者の詳細で、チケットを1枚追加 → 取り消し（記録が残る）
    - **本物の Stripe での確認（必須）**: 運営がチケットを1回買い、10枚付くこと・Stripe の Webhook が 200 であること。確認後は Stripe で返金し、管理画面で10枚取り消す
    - `docker logs face-mosaic-app` に「年内無料の定期処理 … 失敗」が無い
-6. **12/28 の昼**: 事前の知らせが届いたか。`SELECT COUNT(*) FROM enrollments WHERE noticed_at IS NOT NULL`
+6. **12/28 の昼**: 事前の知らせが届いたか。`SELECT COUNT(*) FROM enrollments WHERE noticed_at IS NOT NULL`。送り直しの途中の人は `notice_first_at IS NOT NULL AND noticed_at IS NULL AND notice_error IS NULL`、あきらめた人は `notice_error IS NOT NULL`（Discord の alerts にも1回出る）
 7. **1/1 の 0:10 と 2:00**
    - `SELECT state, choice, charge_error, COUNT(*) FROM enrollments GROUP BY 1,2,3`。チケットの人は数分で `started` か `charge_failed`、サブスクの人は Stripe の通知で `started`
    - Stripe の支払い一覧で、1人1件・金額が選んだものと同じ。サブスクの引き落としは 1:00 ごろ
